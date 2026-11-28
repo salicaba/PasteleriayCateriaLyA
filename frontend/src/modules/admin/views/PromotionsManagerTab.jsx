@@ -1205,7 +1205,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
         )}
       </AnimatePresence>
 
-      {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN NEO-BENTO */}
+      {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN NEO-BENTOO */}
       <AnimatePresence>
         {promoToDelete && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
