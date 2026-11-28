@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { X, Package, Barcode, Scale, AlertTriangle, Loader2 } from 'lucide-react';
 
 export default function NewItemModal({ isOpen, onClose, onCreate, showSuccess }) {
-  const [formData, setFormData] = useState({ name: '', sku: '', unit: 'pza', minimumStock: 0 });
+  const [formData, setFormData] = useState({ name: '', sku: '', unit: 'pza', minimumStock: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -103,12 +103,11 @@ export default function NewItemModal({ isOpen, onClose, onCreate, showSuccess })
           <div>
             <label className="block text-xs font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 mb-1.5 tracking-wider flex items-center gap-1"><AlertTriangle size={14}/> Stock Mínimo (Alerta)</label>
             <input
-              required
               type="number"
               min="0"
               step="0.01"
-              placeholder="Ej. 5.00"
-              className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg dark:text-white lya:text-lya-text outline-none focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary font-medium transition-all text-sm [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              placeholder="0.00"
+              className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40 outline-none focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary font-bold tabular-nums transition-all text-base [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               value={formData.minimumStock}
               onChange={(e) => setFormData({...formData, minimumStock: e.target.value})}
             />

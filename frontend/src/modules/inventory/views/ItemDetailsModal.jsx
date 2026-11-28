@@ -23,7 +23,7 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
       loadHistory();
       setActiveTab('history');
       setQuantity('');
-      setUnitCost(item.averageCost || '');
+      setUnitCost(''); // 🔥 Siempre arranca vacío para mostrar el 0.00 de ejemplo
       setNotes('');
       setError('');
       setExpandedTx(null); 
@@ -71,6 +71,7 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
       await loadHistory();
       setActiveTab('history'); // Te desliza automáticamente de vuelta al Kardex
       setQuantity('');
+      setUnitCost('');
       setNotes('');
     } else {
       setError(res.error);
@@ -273,8 +274,8 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
 
                 <div>
                   <label className="block text-xs font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 mb-1.5 tracking-wider">Cantidad ({item.unit})</label>
-                  <input required type="number" step="0.01" min="0.01" placeholder="Ej. 10.00"
-                    className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg dark:text-white lya:text-lya-text outline-none focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary font-medium text-sm transition-all"
+                  <input required type="number" step="0.01" min="0.01" placeholder="0.00"
+                    className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40 outline-none focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary font-bold text-base tabular-nums transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     value={quantity} onChange={(e) => setQuantity(e.target.value)}
                   />
                 </div>
@@ -284,12 +285,17 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
                     <span>Costo Unitario ($)</span>
                     {type === 'WASTE' && <span className="text-[10px] text-red-500 font-bold lowercase italic">(fijo por costo promedio)</span>}
                   </label>
-                  <input required type="number" step="0.01" min="0" placeholder="Ej. 24.50"
-                    disabled={type === 'WASTE'}
-                    className={`w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 font-bold text-sm outline-none transition-all ${type === 'WASTE' ? 'bg-gray-100 dark:bg-gray-900/50 opacity-60 text-gray-400 border-dashed' : 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary dark:text-white lya:text-lya-text'}`}
-                    value={type === 'WASTE' ? Number(item.averageCost).toFixed(2) : unitCost} 
-                    onChange={(e) => setUnitCost(e.target.value)}
-                  />
+                  <div className="relative">
+                    <span className={`absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-base pointer-events-none select-none ${type === 'WASTE' ? 'text-gray-400/70' : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/40'}`}>
+                      $
+                    </span>
+                    <input required type="number" step="0.01" min="0" placeholder="0.00"
+                      disabled={type === 'WASTE'}
+                      className={`w-full pl-8 pr-3 py-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 font-black text-base tabular-nums outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${type === 'WASTE' ? 'bg-gray-100 dark:bg-gray-900/50 opacity-60 text-gray-400 border-dashed' : 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg focus:ring-2 focus:ring-emerald-500/50 dark:focus:ring-emerald-500/40 lya:focus:ring-lya-primary text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40'}`}
+                      value={type === 'WASTE' ? Number(item.averageCost).toFixed(2) : unitCost} 
+                      onChange={(e) => setUnitCost(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 <div>
