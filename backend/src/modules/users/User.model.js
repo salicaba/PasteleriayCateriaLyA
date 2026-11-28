@@ -43,6 +43,12 @@ const User = sequelize.define('User', {
     allowNull: true,
     defaultValue: null
   },
+  // 🔥 Expiración real de las 24h en el servidor (libera el dispositivo aunque el equipo anterior esté apagado)
+  sessionExpiresAt: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    defaultValue: null
+  },
   // 🔥 Control centralizado de intentos fallidos en BD (Anticipa borrado de caché)
   loginAttempts: {
     type: DataTypes.INTEGER,

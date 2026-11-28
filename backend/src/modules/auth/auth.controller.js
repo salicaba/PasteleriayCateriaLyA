@@ -5,6 +5,8 @@ import { Op } from 'sequelize';
 import User from '../users/User.model.js';
 import AuthSecurityService from './authSecurity.service.js';
 
+const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 horas exactas
+
 export const login = async (req, res) => {
   try {
     const { username, password, deviceId } = req.body;
@@ -75,25 +77,35 @@ export const login = async (req, res) => {
       });
     }
 
-    // 🔥 4. VALIDACIÓN DE SESIÓN ÚNICA (CONCURRENCIA)
-    // Si ya tiene un dispositivo registrado distinto y activo
+    // 🔥 4. VALIDACIÓN DE SESIÓN ÚNICA (CONCURRENCIA) CON AUTO-EXPIRACIÓN REAL DE 24H
     if (user.currentDeviceId && user.currentDeviceId !== deviceId) {
-      return res.status(409).json({
-        message: 'Ya hay una sesión activa con este usuario en otro equipo o navegador. Debes cerrar sesión en el otro equipo antes de ingresar aquí.',
-        isConcurrentSession: true
-      });
+      const now = new Date();
+      // Si tiene sessionExpiresAt usamos ese valor; si es una sesión previa a esta actualización, usamos updatedAt + 24h
+      const isPreviousSessionExpired = user.sessionExpiresAt
+        ? new Date(user.sessionExpiresAt) <= now
+        : (now.getTime() - new Date(user.updatedAt).getTime() >= SESSION_DURATION_MS);
+
+      if (!isPreviousSessionExpired) {
+        return res.status(409).json({
+          message: 'Ya hay una sesión activa con este usuario en otro equipo o navegador. Debes cerrar sesión en el otro equipo antes de ingresar aquí.',
+          isConcurrentSession: true
+        });
+      }
+      // Si ya vencieron las 24h, liberamos silenciosamente el equipo anterior y permitimos entrar
     }
 
-    // 5. Login exitoso -> Reseteamos contadores de fallos y asignamos el dispositivo actual
+    // 5. Login exitoso -> Reseteamos contadores de fallos, asignamos dispositivo y fijamos expiración a 24h
+    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
     user.loginAttempts = 0;
     user.blockUntil = null;
     user.currentDeviceId = deviceId;
+    user.sessionExpiresAt = expiresAt;
     await user.save();
 
     AuthSecurityService.reset(securityKey);
 
     const token = jwt.sign(
-      { id: user.id, username: user.username, role: user.role, fullName: user.fullName },
+      { id: user.id, username: user.username, role: user.role, fullName: user.fullName, deviceId },
       process.env.JWT_SECRET,
       { expiresIn: '24h' } 
     );
@@ -101,6 +113,7 @@ export const login = async (req, res) => {
     res.json({
       message: 'Login exitoso',
       token,
+      expiresAt: expiresAt.getTime(),
       user: {
         id: user.id,
         username: user.username,
@@ -123,8 +136,10 @@ export const logout = async (req, res) => {
     if (userId) {
       const user = await User.findByPk(userId);
       if (user) {
+        // Solo liberamos si coincide el dispositivo (evita que un equipo expirado cierre la sesión nueva de otro)
         if (!deviceId || user.currentDeviceId === deviceId) {
           user.currentDeviceId = null;
+          user.sessionExpiresAt = null;
           await user.save();
         }
       }

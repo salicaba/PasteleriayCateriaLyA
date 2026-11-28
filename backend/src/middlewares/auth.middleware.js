@@ -24,6 +24,21 @@ export const verifyToken = async (req, res, next) => {
       });
     }
 
+    // 🔥 VALIDACIÓN DE SESIÓN ACTIVA EN SERVIDOR (Evita tokens viejos si otro equipo ya tomó la sesión tras expirar)
+    if (decoded.deviceId && user.currentDeviceId && user.currentDeviceId !== decoded.deviceId) {
+      return res.status(401).json({
+        message: 'Tu sesión fue cerrada o iniciada en otro dispositivo.',
+        isKickout: false
+      });
+    }
+
+    if (user.sessionExpiresAt && new Date(user.sessionExpiresAt) <= new Date()) {
+      return res.status(401).json({
+        message: 'Tu sesión de 24 horas ha expirado por seguridad. Vuelve a ingresar.',
+        isKickout: false
+      });
+    }
+
     req.user = {
       id: user.id,
       role: user.role,

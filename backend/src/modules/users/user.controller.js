@@ -104,7 +104,7 @@ export const createUser = async (req, res) => {
             <p style="margin: 5px 0; font-size: 14px;"><b>Rol Asignado:</b> ${role || 'Empleado'}</p>
           </div>
           <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 30px;">
-            * Conserve este correo en un lugar seguro.
+            Conserve este correo en un lugar seguro.
           </p>
         </div>
       `;
@@ -151,6 +151,12 @@ export const updateUser = async (req, res) => {
     if (parsedEmail !== user.email) { user.email = parsedEmail; changesMade = true; }
     if (role && role !== user.role) { user.role = role; changesMade = true; }
     if (isActive !== undefined && isActive !== user.isActive) { user.isActive = isActive; changesMade = true; }
+
+    // 🔥 Si la cuenta pasa a desactivada, liberamos también su dispositivo en BD
+    if (!user.isActive && (user.currentDeviceId || user.sessionExpiresAt)) {
+      user.currentDeviceId = null;
+      user.sessionExpiresAt = null;
+    }
 
     if (password) {
       if (!isValidPassword(password)) {
@@ -201,7 +207,7 @@ export const updateUser = async (req, res) => {
             <p style="margin: 5px 0; font-size: 14px;"><b>Estado de la Cuenta:</b> ${user.isActive ? '<span style="color: #10b981; font-weight: bold;">Activo</span>' : '<span style="color: #ef4444; font-weight: bold;">Suspendido</span>'}</p>
           </div>
           <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 30px;">
-            * Si no reconoces estos cambios o tienes problemas para entrar a tu turno, acércate al administrador.
+            Si no reconoces estos cambios o tienes problemas para entrar a tu turno, acércate al administrador.
           </p>
         </div>
       `;
@@ -228,6 +234,8 @@ export const deleteUser = async (req, res) => {
     }
 
     user.isActive = false;
+    user.currentDeviceId = null;
+    user.sessionExpiresAt = null;
     await user.save();
 
     // 🔥 KILL-SWITCH EN TIEMPO REAL: Apuntamos SOLO a la sala del usuario
