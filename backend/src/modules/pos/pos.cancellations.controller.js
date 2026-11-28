@@ -194,6 +194,15 @@ export const cancelOrderItem = async (req, res) => {
 
     const newTotal = await OrderItem.sum('subtotal', { where: { orderId: id, status: 'ACTIVE' } }) || 0;
     const activeItems = await OrderItem.count({ where: { orderId: id, status: 'ACTIVE' } });
+
+    // 🔥 Si esta cuenta se quedó sin ítems activos y estaba marcada como pagada, la retiramos de paidAccounts
+    const activeItemsInCuenta = await OrderItem.count({
+      where: { orderId: id, cuenta: item.cuenta, status: 'ACTIVE' }
+    });
+    let updatedPaidAccounts = Array.isArray(order.paidAccounts) ? [...order.paidAccounts] : null;
+    if (updatedPaidAccounts && activeItemsInCuenta === 0 && updatedPaidAccounts.includes(item.cuenta)) {
+      updatedPaidAccounts = updatedPaidAccounts.filter(acc => acc !== item.cuenta);
+    }
     
     if (activeItems === 0 && order.status !== 'CLOSED') {
       const numeroMesa = order.table ? order.table.numero || order.table.number : 'Sin Mesa/Llevar';
@@ -205,13 +214,18 @@ export const cancelOrderItem = async (req, res) => {
         motivoMecanismoSeguridad = `Se vaciaron los productos automáticamente`;
       }
 
-      await order.update({ 
+      const cancelOrderPayload = { 
         status: 'CANCELLED', 
         totalAmount: 0, 
         cancelledAt: dbNow,
         cancelReason: motivoMecanismoSeguridad, 
         cancelledBy: userId 
-      });
+      };
+      if (Array.isArray(order.paidAccounts)) {
+        cancelOrderPayload.paidAccounts = [];
+      }
+
+      await order.update(cancelOrderPayload);
       
       getIO().emit('orderCancelled', { orderId: id, tableId: order.tableId });
 
@@ -222,7 +236,11 @@ export const cancelOrderItem = async (req, res) => {
         }
       }
     } else {
-      await order.update({ totalAmount: newTotal });
+      const updatePayload = { totalAmount: newTotal };
+      if (updatedPaidAccounts && updatedPaidAccounts.length !== order.paidAccounts.length) {
+        updatePayload.paidAccounts = updatedPaidAccounts;
+      }
+      await order.update(updatePayload);
     }
 
     const allItems = await OrderItem.findAll({

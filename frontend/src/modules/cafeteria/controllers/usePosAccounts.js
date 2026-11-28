@@ -36,6 +36,32 @@ export const usePosAccounts = () => {
     }
   };
 
+  // 🔥 PURGA INMEDIATA AL CANCELAR UNA CUENTA ESPECÍFICA
+  const removeCuenta = useCallback((cuentaName, remainingAccountsHint = []) => {
+    const target = cuentaName || 'General';
+
+    setPaidAccounts(prev => prev.filter(acc => acc !== target));
+    setCuentasTelefonos(prev => {
+      if (!prev[target]) return prev;
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
+
+    if (target !== 'General') {
+      setNombresCuentas(prev => {
+        const filtered = prev.filter(c => c !== target);
+        return filtered.length > 0 ? filtered : ['General'];
+      });
+
+      setCuentaActiva(prev => {
+        if (prev !== target) return prev;
+        const fallback = remainingAccountsHint.find(c => c && c !== target);
+        return fallback || 'General';
+      });
+    }
+  }, []);
+
   // 🔥 SOLUCIÓN BUG 2: PURGADOR DE ESTADOS FANTASMA
   // Se llama cada vez que llega la orden desde la API. Si la cuenta fue cancelada, se esfuma de la UI.
   const sincronizarCuentas = useCallback((ordenActiva) => {
@@ -79,6 +105,7 @@ export const usePosAccounts = () => {
     cuentasTelefonos, setCuentasTelefonos,
     cuentasPagadasReales,
     addNewCuenta,
+    removeCuenta,
     sincronizarCuentas // EXPORTAMOS LA FUNCIÓN
   };
 };

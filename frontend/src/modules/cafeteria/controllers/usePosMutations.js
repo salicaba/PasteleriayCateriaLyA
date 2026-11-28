@@ -626,29 +626,38 @@ export const usePosMutations = ({
     }
   };
 
-  const cancelItem = async (item, cancelReason = 'Cancelación desde POS', cancelQty = item.qty) => {
+  const cancelItem = async (item, cancelReason = 'Cancelación desde POS', cancelQty = item?.qty) => {
     if (!item.enviadoCocina) { 
-      setCart(prev => prev.filter(p => !(p === item))); 
-      return; 
+      const remainingCart = cart.filter(p => !(p === item));
+      setCart(remainingCart); 
+      return { cancelled: true, orderEmptied: false, remainingCart }; 
     }
     
-    if (!activeOrderId || !item.backendItemId) return;
+    if (!activeOrderId || !item.backendItemId) return { cancelled: false, orderEmptied: false, remainingCart: cart };
     
-    if (lockRef.current) return;
+    if (lockRef.current) return { cancelled: false, orderEmptied: false, remainingCart: cart };
     lockRef.current = true;
     setIsProcessing(true);
 
     try {
         const response = await client.put(`/pos/orders/${activeOrderId}/items/${item.backendItemId}/cancel`, { cancelReason, cancelQty });
         
-        if (response.data.orderItems) {
+        let remainingCart = [];
+        let orderEmptied = false;
+
+        if (Array.isArray(response.data.orderItems)) {
             const updatedCart = response.data.orderItems.map(dbItem => mapDBItemToLocal(dbItem));
+            orderEmptied = response.data.orderItems.length === 0;
+            const unsentLocalSnapshot = cart.filter(p => !p.enviadoCocina || p.isVirtualDiscount);
+            remainingCart = [...updatedCart, ...unsentLocalSnapshot];
+
             setCart(prev => { 
               const unsentLocal = prev.filter(p => !p.enviadoCocina || p.isVirtualDiscount); 
               return [...updatedCart, ...unsentLocal]; 
             });
         } else {
-            setCart(prev => prev.map(p => String(p.backendItemId) === String(item.backendItemId) ? { ...p, status: 'CANCELLED' } : p));
+            remainingCart = cart.filter(p => String(p.backendItemId) !== String(item.backendItemId));
+            setCart(prev => prev.filter(p => String(p.backendItemId) !== String(item.backendItemId)));
         }
         
         if (item.isAutoPromo) {
@@ -658,6 +667,8 @@ export const usePosMutations = ({
         } else {
             triggerNotification('Item cancelado de la orden.', 'success');
         }
+
+        return { cancelled: true, orderEmptied, remainingCart };
     } catch (error) { 
       triggerNotification(error?.response?.data?.message || "Error al cancelar el ítem.", "error");
       throw error; 
@@ -668,20 +679,60 @@ export const usePosMutations = ({
   };
 
   const cancelAccountItems = async (cuentaName, cancelReason = 'Cancelación de cuenta') => {
-    const itemsToCancel = cart.filter(item => (item.cuenta || 'General') === (cuentaName || 'General') && item.enviadoCocina && item.status !== 'CANCELLED');
-    if (itemsToCancel.length === 0) return;
+    const targetCuenta = cuentaName || 'General';
+    const sentItemsToCancel = cart.filter(
+      item => (item.cuenta || 'General') === targetCuenta && item.enviadoCocina && item.status !== 'CANCELLED' && !item.isVirtualDiscount
+    );
+    const unsentItemsToCancel = cart.filter(
+      item => (item.cuenta || 'General') === targetCuenta && !item.enviadoCocina && item.status !== 'CANCELLED' && !item.isVirtualDiscount
+    );
+
+    if (sentItemsToCancel.length === 0 && unsentItemsToCancel.length === 0) {
+      return { cancelled: false, orderEmptied: false };
+    }
+
+    if (sentItemsToCancel.length === 0) {
+      setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetCuenta));
+      triggerNotification(`Cuenta ${parseAccountName(targetCuenta)} cancelada.`, 'success');
+      return { cancelled: true, orderEmptied: false };
+    }
+
+    if (!activeOrderId) {
+      setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetCuenta));
+      return { cancelled: true, orderEmptied: false };
+    }
     
-    if (lockRef.current) return;
+    if (lockRef.current) return { cancelled: false, orderEmptied: false };
     lockRef.current = true;
     setIsProcessing(true);
 
     try {
-        for (const item of itemsToCancel) {
-            await client.put(`/pos/orders/${activeOrderId}/items/${item.backendItemId}/cancel`, { cancelReason, cancelQty: item.qty });
+        let latestOrderItems = null;
+
+        for (const item of sentItemsToCancel) {
+            const response = await client.put(`/pos/orders/${activeOrderId}/items/${item.backendItemId}/cancel`, { cancelReason, cancelQty: item.qty });
+            if (Array.isArray(response?.data?.orderItems)) {
+              latestOrderItems = response.data.orderItems;
+            }
         }
-        setCart(prev => prev.map(item => itemsToCancel.some(i => String(i.backendItemId) === String(item.backendItemId)) ? { ...item, status: 'CANCELLED' } : item));
+
+        if (latestOrderItems !== null) {
+          const updatedSentItems = latestOrderItems.map(dbItem => mapDBItemToLocal(dbItem));
+          setCart(prev => {
+            const otherUnsentAndDiscounts = prev.filter(
+              p => (!p.enviadoCocina || p.isVirtualDiscount) && (p.cuenta || 'General') !== targetCuenta
+            );
+            return [...updatedSentItems, ...otherUnsentAndDiscounts];
+          });
+        } else {
+          setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetCuenta));
+        }
         
-        triggerNotification(`Ítems de la cuenta ${parseAccountName(cuentaName)} cancelados.`, 'success');
+        triggerNotification(`Ítems de la cuenta ${parseAccountName(targetCuenta)} cancelados.`, 'success');
+        return {
+          cancelled: true,
+          orderEmptied: latestOrderItems !== null && latestOrderItems.length === 0
+        };
     } catch (error) { 
       triggerNotification("Error al cancelar los ítems de la cuenta.", "error");
       throw error; 

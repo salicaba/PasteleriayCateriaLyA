@@ -71,6 +71,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     setNombresCuentas, 
     setCuentaActiva, 
     setCuentasTelefonos,
+    removeCuenta,
     sincronizarCuentas 
   } = accounts;
 
@@ -147,7 +148,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
         }
       }
       
-      setPaidAccounts(prev => Array.from(new Set([...prev, ...loadedPaidAccounts])));
+      setPaidAccounts(loadedPaidAccounts);
 
       let dbItems = [];
       try { dbItems = JSON.parse(dbItemsString); } catch(e) {}
@@ -192,11 +193,12 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       });
 
       setCart(prev => {
-        const localItems = prev.filter(p => !p.enviadoCocina && !p.isVirtualDiscount);
+        const localItems = prev.filter(p => !p.enviadoCocina && !p.isVirtualDiscount && p.status !== 'CANCELLED');
         const activeLocals = localItems.length > 0 ? localItems : recoveredDraft;
 
         const sentButNotLoaded = prev.filter(p => {
-          if (!p.enviadoCocina || p.isVirtualDiscount) return false;
+          // 🔥 FIX: Jamás revivir productos ya marcados como CANCELLED
+          if (!p.enviadoCocina || p.isVirtualDiscount || p.status === 'CANCELLED') return false;
           
           if (p.backendItemId && p.backendItemId !== 'undefined' && p.backendItemId !== 'null') {
             const exactMatch = loadedCart.some(loaded => String(loaded.backendItemId) === String(p.backendItemId));
@@ -214,14 +216,15 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
         });
 
         const finalCart = [...loadedCart, ...sentButNotLoaded, ...activeLocals];
+        const activeItemsForSync = finalCart.filter(i => i.status !== 'CANCELLED' && !i.isVirtualDiscount);
         
         if (sincronizarCuentas) {
           sincronizarCuentas({
-            items: finalCart.map(i => ({ ...i, status: 'ACTIVE' })),
+            items: activeItemsForSync.map(i => ({ ...i, status: 'ACTIVE' })),
             paidAccounts: loadedPaidAccounts
           });
         } else {
-          const reales = new Set(['General', ...loadedPaidAccounts, ...finalCart.map(i => i.cuenta || 'General')]);
+          const reales = new Set(['General', ...loadedPaidAccounts, ...activeItemsForSync.map(i => i.cuenta || 'General')]);
           setNombresCuentas(prevN => {
             const purgadas = prevN.filter(c => reales.has(c));
             return purgadas.length > 0 ? purgadas : ['General'];
@@ -239,7 +242,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       localStorage.removeItem(`lya_draft_${mesaId}`);
 
       setCart(prev => {
-        const localItems = prev.filter(p => !p.enviadoCocina && !p.isVirtualDiscount);
+        const localItems = prev.filter(p => !p.enviadoCocina && !p.isVirtualDiscount && p.status !== 'CANCELLED');
         const activeLocals = localItems.length > 0 ? localItems : recoveredDraft;
 
         if (sincronizarCuentas) {
@@ -265,7 +268,10 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       localStorage.removeItem(`lya_phones_${activeOrderId}`);
     }
     
-    setCart(prev => prev.map(item => ({ ...item, status: 'CANCELLED' })));
+    setCart([]);
+    setNombresCuentas(['General']);
+    setCuentaActiva('General');
+    setPaidAccounts([]);
     setActiveOrderId(null); 
     setOrderStatus('OPEN');
 
@@ -274,32 +280,105 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
   };
 
   const wrappedCancelAccountItems = async (cuenta, motivo) => {
-    await mutations.cancelAccountItems(cuenta, motivo);
-    if (clearCartByAccount) clearCartByAccount(cuenta);
-    
-    setCart(prev => prev.map(item => 
-      ((item.cuenta || 'General') === cuenta) ? { ...item, status: 'CANCELLED' } : item
+    const targetCuenta = cuenta || 'General';
+    const result = await mutations.cancelAccountItems(targetCuenta, motivo);
+    if (clearCartByAccount) clearCartByAccount(targetCuenta);
+
+    // 🔥 Calculamos qué cuentas activas quedan para mover el foco de inmediato
+    const remainingActiveAccounts = Array.from(new Set(
+      cartLogic.cart
+        .filter(item => (item.cuenta || 'General') !== targetCuenta && item.status !== 'CANCELLED' && !item.isVirtualDiscount)
+        .map(item => item.cuenta || 'General')
     ));
+
+    // Eliminamos por completo los ítems de la cuenta cancelada del carrito local
+    setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetCuenta));
+
+    // 🔥 Purgamos la pestaña de la cuenta cancelada, pagos y teléfono al instante
+    if (removeCuenta) {
+      removeCuenta(targetCuenta, remainingActiveAccounts);
+    }
+
+    // Limpieza de localStorage para la cuenta cancelada
+    if (activeOrderId) {
+      try {
+        const storedPaid = localStorage.getItem(`lya_paid_${activeOrderId}`);
+        if (storedPaid) {
+          const updatedPaid = JSON.parse(storedPaid).filter(acc => acc !== targetCuenta);
+          if (updatedPaid.length > 0 && !result?.orderEmptied) {
+            localStorage.setItem(`lya_paid_${activeOrderId}`, JSON.stringify(updatedPaid));
+          } else {
+            localStorage.removeItem(`lya_paid_${activeOrderId}`);
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const storedPhones = localStorage.getItem(`lya_phones_${activeOrderId}`);
+        if (storedPhones) {
+          const parsedPhones = JSON.parse(storedPhones);
+          delete parsedPhones[targetCuenta];
+          if (Object.keys(parsedPhones).length > 0 && !result?.orderEmptied) {
+            localStorage.setItem(`lya_phones_${activeOrderId}`, JSON.stringify(parsedPhones));
+          } else {
+            localStorage.removeItem(`lya_phones_${activeOrderId}`);
+          }
+        }
+      } catch (e) {}
+    }
     
-    const remainingUnsent = cartLogic.cart.filter(p => p.cuenta !== cuenta && !p.enviadoCocina && p.status !== 'CANCELLED');
-    if (remainingUnsent.length === 0) {
+    const remainingUnsent = cartLogic.cart.filter(
+      p => (p.cuenta || 'General') !== targetCuenta && !p.enviadoCocina && p.status !== 'CANCELLED' && !p.isVirtualDiscount
+    );
+    if (remainingUnsent.length === 0 && mesaId) {
       localStorage.removeItem(`lya_draft_${mesaId}`);
+    }
+
+    // 🔥 Si era la última cuenta activa de la mesa y el backend cerró/canceló la orden automáticamente
+    if (result?.orderEmptied && remainingUnsent.length === 0) {
+      if (activeOrderId) {
+        localStorage.removeItem(`lya_paid_${activeOrderId}`);
+        localStorage.removeItem(`lya_phones_${activeOrderId}`);
+      }
+      setActiveOrderId(null);
+      setOrderStatus('OPEN');
+      setPaidAccounts([]);
     }
   };
 
-  const wrappedCancelItem = async (itemId, cancelReason, cancelQty) => {
-    await mutations.cancelItem(itemId, cancelReason, cancelQty);
+  const wrappedCancelItem = async (item, cancelReason, cancelQty) => {
+    const targetCuenta = item?.cuenta || 'General';
+    const result = await mutations.cancelItem(item, cancelReason, cancelQty);
 
-    setCart(prev => prev.map(item => {
-      if (String(item.backendItemId) === String(itemId) || String(item.id) === String(itemId)) {
-        if (cancelQty && cancelQty < item.qty) {
-          return { ...item, qty: item.qty - cancelQty };
-        } else {
-          return { ...item, status: 'CANCELLED' };
+    if (result?.cancelled) {
+      const remainingInCuenta = (result.remainingCart || []).filter(
+        p => (p.cuenta || 'General') === targetCuenta && p.status !== 'CANCELLED' && !p.isVirtualDiscount
+      );
+
+      if (remainingInCuenta.length === 0 && targetCuenta !== 'General') {
+        const remainingOtherAccounts = Array.from(new Set(
+          (result.remainingCart || [])
+            .filter(p => (p.cuenta || 'General') !== targetCuenta && p.status !== 'CANCELLED' && !p.isVirtualDiscount)
+            .map(p => p.cuenta || 'General')
+        ));
+        if (removeCuenta) removeCuenta(targetCuenta, remainingOtherAccounts);
+      }
+
+      if (result.orderEmptied) {
+        const remainingUnsent = (result.remainingCart || []).filter(
+          p => !p.enviadoCocina && p.status !== 'CANCELLED' && !p.isVirtualDiscount
+        );
+        if (remainingUnsent.length === 0) {
+          if (activeOrderId) {
+            localStorage.removeItem(`lya_paid_${activeOrderId}`);
+            localStorage.removeItem(`lya_phones_${activeOrderId}`);
+          }
+          setActiveOrderId(null);
+          setOrderStatus('OPEN');
+          setPaidAccounts([]);
         }
       }
-      return item;
-    }));
+    }
   };
 
   const wrappedMergeAccount = async (sourceCuenta, targetCuenta) => {
@@ -329,7 +408,12 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
   };
 
   const cuentasDisponibles = useMemo(() => 
-    Array.from(new Set([...accounts.nombresCuentas, ...cartLogic.cart.map(i => i.cuenta || 'General')])), 
+    Array.from(new Set([
+      ...accounts.nombresCuentas, 
+      ...cartLogic.cart
+        .filter(i => i.status !== 'CANCELLED' && !i.isVirtualDiscount)
+        .map(i => i.cuenta || 'General')
+    ])), 
   [cartLogic.cart, accounts.nombresCuentas]);
 
   const cuentasCancelables = useMemo(() => {
