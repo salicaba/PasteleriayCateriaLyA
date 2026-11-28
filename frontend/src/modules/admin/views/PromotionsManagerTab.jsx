@@ -1,14 +1,29 @@
 // frontend/src/modules/admin/views/PromotionsManagerTab.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   X, Tag, Plus, Edit2, Trash2, Power, Loader2, AlertTriangle, 
   Globe, ShoppingBag, Sparkles, ShieldAlert, 
-  Columns, Palette, FileDown
+  Columns, Palette, FileDown, Filter
 } from 'lucide-react';
 import api from '../../../api/client';
 import PromotionManagerModal from './PromotionManagerModal';
 import logoLyA from '../../../assets/logo.jpeg';
+
+const PROMO_TYPE_FILTERS = [
+  { id: 'ALL', label: 'Todas' },
+  { id: 'FIXED', label: 'Rebaja Directa' },
+  { id: 'NxM', label: 'Volumen (NxM)' },
+  { id: 'NTH_FIXED', label: 'Unidad Adicional' },
+  { id: 'BOGO', label: 'Compra X, Llévate Y' },
+  { id: 'COMBO', label: 'Combo Armado' },
+  { id: 'TICKET_DISCOUNT', label: 'Monto de Ticket' },
+];
+
+const isPromoActive = (promo) => {
+  const rawActive = promo?.isActive ?? promo?.is_active ?? promo?.status;
+  return rawActive === true || rawActive === 1 || rawActive === 'true' || rawActive === '1';
+};
 
 const parseValidDays = (promo) => {
   const daysRaw = promo?.validDays ?? promo?.valid_days;
@@ -238,6 +253,7 @@ const buildPdfBlobFromCanvas = (canvas, isLandscape = false) => {
 export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) => {
   const [promotions, setPromotions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [selectedTypeFilter, setSelectedTypeFilter] = useState('ALL');
   
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [editingPromo, setEditingPromo] = useState(null);
@@ -265,23 +281,49 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
   };
 
   useEffect(() => {
-    if (isOpen) fetchPromotions(); 
+    if (isOpen) {
+      setSelectedTypeFilter('ALL');
+      fetchPromotions();
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  // 🔥 Conteo por tipo de promoción para los chips de filtro
+  const typeCounts = useMemo(() => {
+    const counts = { ALL: promotions.length };
+    promotions.forEach((p) => {
+      if (p?.type) {
+        counts[p.type] = (counts[p.type] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [promotions]);
+
+  // 🔥 Filtrado por tipo + ordenamiento garantizado: ACTIVAS SIEMPRE PRIMERO
+  const displayedPromotions = useMemo(() => {
+    const filtered = selectedTypeFilter === 'ALL'
+      ? promotions
+      : promotions.filter((p) => p.type === selectedTypeFilter);
+
+    return [...filtered].sort((a, b) => Number(isPromoActive(b)) - Number(isPromoActive(a)));
+  }, [promotions, selectedTypeFilter]);
+
+  const activeCountInView = useMemo(
+    () => displayedPromotions.filter((p) => isPromoActive(p)).length,
+    [displayedPromotions]
+  );
 
   const handleToggleStatus = async (id) => {
     if (isToggling) return;
 
     const promoToToggle = promotions.find(p => p.id === id);
-    const isTurningOn = !promoToToggle.isActive;
+    const isTurningOn = !isPromoActive(promoToToggle);
 
     if (isTurningOn) {
       const overlappingPromo = promotions.find(p => {
         if (p.id === id) return false;
         
-        const rawActive = p.isActive ?? p.is_active ?? p.status;
-        const isPActive = rawActive === true || rawActive === 1 || rawActive === 'true' || rawActive === '1';
-        if (!isPActive) return false;
+        if (!isPromoActive(p)) return false;
 
         const pDays = parseValidDays(p);
         const toggleDays = parseValidDays(promoToToggle);
@@ -812,6 +854,53 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
           
         </div>
 
+        {/* 🔥 BARRA DE FILTROS POR TIPO DE PROMOCIÓN */}
+        {!isLoading && promotions.length > 0 && (
+          <div className="px-5 sm:px-6 md:px-8 py-3 bg-white/80 dark:bg-gray-900/80 lya:bg-lya-surface/90 border-b border-gray-200/80 dark:border-gray-800 lya:border-lya-border/30 flex items-center gap-2.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-1.5 text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0 pr-1">
+              <Filter size={15} strokeWidth={2.5} />
+            </div>
+
+            <div className="flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar py-0.5">
+              {PROMO_TYPE_FILTERS.map((filter) => {
+                const isSelected = selectedTypeFilter === filter.id;
+                const count = typeCounts[filter.id] || 0;
+
+                return (
+                  <motion.button
+                    key={filter.id}
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setSelectedTypeFilter(filter.id)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all outline-none border shrink-0 ${
+                      isSelected
+                        ? 'bg-orange-500 dark:bg-orange-600 lya:bg-lya-primary text-white lya:text-lya-surface border-orange-500 dark:border-orange-500 lya:border-lya-primary shadow-md shadow-orange-500/20 lya:shadow-lya-primary/25'
+                        : 'bg-gray-100/90 dark:bg-gray-800/80 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-transparent md:hover:bg-gray-200/80 dark:md:hover:bg-gray-700/80 lya:md:hover:border-lya-border/50'
+                    }`}
+                  >
+                    <span>{filter.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none ${
+                        isSelected
+                          ? 'bg-white/25 text-white lya:text-lya-surface'
+                          : 'bg-white dark:bg-gray-900/70 lya:bg-lya-surface text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </div>
+
+            {/* Indicador compacto de activas primero */}
+            <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-gray-200 dark:border-gray-800 lya:border-lya-border/30 text-[11px] font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span>{activeCountInView} activa{activeCountInView !== 1 ? 's' : ''}</span>
+            </div>
+          </div>
+        )}
+
         {/* LISTA DE PROMOCIONES */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 md:p-8 custom-scrollbar">
           {isLoading ? (
@@ -822,30 +911,54 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
               <h3 className="text-xl font-bold text-gray-700 dark:text-gray-300 lya:text-lya-text">Sin Promociones</h3>
               <p className="text-gray-500 dark:text-gray-500 lya:text-lya-text/60 mt-2 max-w-sm">Crea tu primer combo o descuento para incentivar tus ventas.</p>
             </div>
+          ) : displayedPromotions.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-center px-4">
+              <Tag size={56} className="text-gray-300 dark:text-gray-700 lya:text-lya-text/20 mb-4" />
+              <h3 className="text-lg sm:text-xl font-black text-gray-700 dark:text-gray-300 lya:text-lya-text">
+                Sin promociones de tipo "{getTypeName(selectedTypeFilter)}"
+              </h3>
+              <p className="text-sm text-gray-500 dark:text-gray-500 lya:text-lya-text/60 mt-1.5 max-w-sm">
+                No tienes promociones registradas en esta categoría por el momento.
+              </p>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setSelectedTypeFilter('ALL')}
+                className="mt-5 px-5 py-2.5 rounded-xl bg-gray-200/80 md:hover:bg-gray-300/80 dark:bg-gray-800 dark:md:hover:bg-gray-700 lya:bg-lya-surface lya:border lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+              >
+                Ver todas las promociones
+              </motion.button>
+            </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {promotions.map(promo => {
+              {displayedPromotions.map(promo => {
+                const isActive = isPromoActive(promo);
                 const productCount = promo.applyToProducts?.length || 0;
                 const isGlobal = promo.type === 'TICKET_DISCOUNT' || productCount === 0;
                 const vDays = parseValidDays(promo);
 
                 return (
-                  <div key={promo.id} className={`bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] p-5 border shadow-sm flex flex-col transition-all duration-300 ${
-                    promo.isActive 
-                      ? 'border-orange-200 dark:border-orange-900/50 lya:border-lya-primary/40 shadow-orange-500/10 lya:shadow-lya-primary/10' 
-                      : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/30 opacity-60 grayscale-[50%]'
-                  }`}>
+                  <motion.div
+                    layout="position"
+                    transition={{ layout: { duration: 0.25, ease: "easeOut" } }}
+                    key={promo.id}
+                    className={`bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] p-5 border shadow-sm flex flex-col transition-all duration-300 ${
+                      isActive 
+                        ? 'border-orange-200 dark:border-orange-900/50 lya:border-lya-primary/40 shadow-orange-500/10 lya:shadow-lya-primary/10' 
+                        : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/30 opacity-60 grayscale-[50%]'
+                    }`}
+                  >
                     <div className="flex justify-between items-start mb-3">
                       <div className="min-w-0 pr-2">
                         <span className={`inline-block text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md mb-2 ${
-                          promo.isActive
+                          isActive
                             ? 'text-orange-600 bg-orange-50 dark:text-orange-400 dark:bg-orange-900/20 lya:text-lya-primary lya:bg-lya-primary/10'
                             : 'text-gray-500 bg-gray-100 dark:text-gray-400 dark:bg-gray-800 lya:text-lya-text/50 lya:bg-lya-border/20'
                         }`}>
                           {getTypeName(promo.type)}
                         </span>
                         <h4 className={`text-lg font-black line-clamp-2 w-full leading-tight ${
-                          promo.isActive
+                          isActive
                             ? 'text-gray-800 dark:text-gray-100 lya:text-lya-text'
                             : 'text-gray-500 dark:text-gray-500 lya:text-lya-text/60'
                         }`}>
@@ -859,19 +972,19 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                         className={`p-2.5 rounded-xl transition-all outline-none shrink-0 ${
                           isToggling === promo.id
                             ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 opacity-50 cursor-wait'
-                            : promo.isActive 
+                            : isActive 
                               ? 'bg-emerald-50 text-emerald-600 md:hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 lya:bg-emerald-500/10 lya:text-emerald-500 lya:md:hover:bg-emerald-500/20 shadow-sm border border-emerald-200 dark:border-emerald-800/30' 
                               : 'bg-gray-100 text-gray-400 md:hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-500 dark:md:hover:bg-gray-700 lya:bg-lya-border/20 lya:text-lya-text/40 lya:md:hover:bg-lya-border/40 border border-transparent'
                         }`} 
-                        title={promo.isActive ? 'Apagar' : 'Encender'}
+                        title={isActive ? 'Apagar' : 'Encender'}
                       >
-                        {isToggling === promo.id ? <Loader2 size={20} className="animate-spin" /> : <Power size={20} strokeWidth={promo.isActive ? 2.5 : 2} />}
+                        {isToggling === promo.id ? <Loader2 size={20} className="animate-spin" /> : <Power size={20} strokeWidth={isActive ? 2.5 : 2} />}
                       </motion.button>
                     </div>
 
                     <div className="flex-1 flex flex-col justify-center mb-4">
                       <p className={`text-sm font-medium text-justify leading-relaxed ${
-                        promo.isActive 
+                        isActive 
                           ? 'text-gray-600 dark:text-gray-400 lya:text-lya-text/80' 
                           : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50'
                       }`}>
@@ -883,7 +996,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                         {promo.type === 'BOGO' && `Compra ${promo.buyQty} y llévate ${promo.payQty} a $${Number(promo.discountValue).toFixed(2)}.`}
                       </p>
                       
-                      <div className={`mt-3 flex items-center gap-1.5 text-xs font-bold ${promo.isActive ? 'text-gray-500 dark:text-gray-400 lya:text-lya-text/60' : 'text-gray-400/70 dark:text-gray-500/70 lya:text-lya-text/40'}`}>
+                      <div className={`mt-3 flex items-center gap-1.5 text-xs font-bold ${isActive ? 'text-gray-500 dark:text-gray-400 lya:text-lya-text/60' : 'text-gray-400/70 dark:text-gray-500/70 lya:text-lya-text/40'}`}>
                         {isGlobal ? (
                           <><Globe size={14} /> Todo el ticket</>
                         ) : (
@@ -899,7 +1012,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                           return (
                             <span key={i} className={`text-[10px] w-5 h-5 flex items-center justify-center rounded-full font-bold ${
                               isActiveDay 
-                                ? promo.isActive
+                                ? isActive
                                   ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900 lya:bg-lya-text lya:text-lya-bg' 
                                   : 'bg-gray-400 text-white dark:bg-gray-600 dark:text-gray-300 lya:bg-lya-text/50 lya:text-lya-surface'
                                 : 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-600 lya:bg-lya-border/20 lya:text-lya-text/30'
@@ -914,7 +1027,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                           whileTap={{ scale: 0.9 }} 
                           onClick={() => { setEditingPromo(promo); setIsWizardOpen(true); }} 
                           className={`p-2 rounded-xl outline-none transition-colors ${
-                            promo.isActive
+                            isActive
                               ? 'text-blue-600 bg-blue-50 md:hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-400 lya:bg-lya-secondary/10 lya:text-lya-secondary lya:md:hover:bg-lya-secondary/20'
                               : 'text-gray-400 bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-500 lya:bg-lya-border/20 lya:text-lya-text/40'
                           }`}
@@ -925,7 +1038,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                           whileTap={{ scale: 0.9 }} 
                           onClick={() => requestDelete(promo.id)} 
                           className={`p-2 rounded-xl outline-none transition-colors ${
-                            promo.isActive
+                            isActive
                               ? 'text-red-600 bg-red-50 md:hover:bg-red-100 dark:bg-red-900/20 dark:text-red-400 lya:bg-red-500/10 lya:text-red-500 lya:md:hover:bg-red-500/20'
                               : 'text-gray-400 bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-500 lya:bg-lya-border/20 lya:text-lya-text/40'
                           }`}
@@ -934,7 +1047,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                         </motion.button>
                       </div>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
