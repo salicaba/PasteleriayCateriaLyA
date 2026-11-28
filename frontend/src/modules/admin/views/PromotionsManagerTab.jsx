@@ -4,20 +4,20 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   X, Tag, Plus, Edit2, Trash2, Power, Loader2, AlertTriangle, 
   Globe, ShoppingBag, Sparkles, ShieldAlert, 
-  Columns, Palette, FileDown, Filter
+  Columns, Palette, FileDown, LayoutGrid, Percent, Layers, PlusCircle, Gift, Package, Receipt
 } from 'lucide-react';
 import api from '../../../api/client';
 import PromotionManagerModal from './PromotionManagerModal';
 import logoLyA from '../../../assets/logo.jpeg';
 
 const PROMO_TYPE_FILTERS = [
-  { id: 'ALL', label: 'Todas' },
-  { id: 'FIXED', label: 'Rebaja Directa' },
-  { id: 'NxM', label: 'Volumen (NxM)' },
-  { id: 'NTH_FIXED', label: 'Unidad Adicional' },
-  { id: 'BOGO', label: 'Compra X, Llévate Y' },
-  { id: 'COMBO', label: 'Combo Armado' },
-  { id: 'TICKET_DISCOUNT', label: 'Monto de Ticket' },
+  { id: 'ALL', label: 'Todas', icon: LayoutGrid },
+  { id: 'FIXED', label: 'Rebaja Directa', icon: Percent },
+  { id: 'NxM', label: 'Volumen (NxM)', icon: Layers },
+  { id: 'NTH_FIXED', label: 'Unidad Adicional', icon: PlusCircle },
+  { id: 'BOGO', label: 'Compra X, Llévate Y', icon: Gift },
+  { id: 'COMBO', label: 'Combo Armado', icon: Package },
+  { id: 'TICKET_DISCOUNT', label: 'Monto de Ticket', icon: Receipt },
 ];
 
 const isPromoActive = (promo) => {
@@ -288,7 +288,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  // 🔥 Conteo por tipo de promoción para los chips de filtro
+  // 🔥 Conteo por tipo de promoción para las píldoras de filtro
   const typeCounts = useMemo(() => {
     const counts = { ALL: promotions.length };
     promotions.forEach((p) => {
@@ -854,15 +854,12 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
           
         </div>
 
-        {/* 🔥 BARRA DE FILTROS POR TIPO DE PROMOCIÓN */}
+        {/* 🔥 BARRA DE FILTROS ESTILO MENÚ (Píldoras con ícono + contador de activas) */}
         {!isLoading && promotions.length > 0 && (
-          <div className="px-5 sm:px-6 md:px-8 py-3 bg-white/80 dark:bg-gray-900/80 lya:bg-lya-surface/90 border-b border-gray-200/80 dark:border-gray-800 lya:border-lya-border/30 flex items-center gap-2.5 shrink-0">
-            <div className="hidden sm:flex items-center gap-1.5 text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0 pr-1">
-              <Filter size={15} strokeWidth={2.5} />
-            </div>
-
-            <div className="flex-1 flex items-center gap-2 overflow-x-auto hide-scrollbar py-0.5">
+          <div className="px-5 sm:px-6 md:px-8 py-2.5 bg-gray-50/90 dark:bg-gray-950/90 lya:bg-lya-bg border-b border-gray-200/70 dark:border-gray-800/80 lya:border-lya-border/30 flex items-center gap-3 shrink-0">
+            <div className="flex-1 flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-2 px-1">
               {PROMO_TYPE_FILTERS.map((filter) => {
+                const Icon = filter.icon;
                 const isSelected = selectedTypeFilter === filter.id;
                 const count = typeCounts[filter.id] || 0;
 
@@ -872,18 +869,23 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                     type="button"
                     whileTap={{ scale: 0.95 }}
                     onClick={() => setSelectedTypeFilter(filter.id)}
-                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all outline-none border shrink-0 ${
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
                       isSelected
-                        ? 'bg-orange-500 dark:bg-orange-600 lya:bg-lya-primary text-white lya:text-lya-surface border-orange-500 dark:border-orange-500 lya:border-lya-primary shadow-md shadow-orange-500/20 lya:shadow-lya-primary/25'
-                        : 'bg-gray-100/90 dark:bg-gray-800/80 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-transparent md:hover:bg-gray-200/80 dark:md:hover:bg-gray-700/80 lya:md:hover:border-lya-border/50'
+                        ? 'bg-orange-500 dark:bg-orange-600 lya:bg-lya-primary text-white lya:text-lya-surface border-transparent shadow-lg shadow-orange-500/30 dark:shadow-orange-900/40 lya:shadow-lya-primary/30'
+                        : 'bg-white dark:bg-gray-900 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-800 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-700 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
                     }`}
                   >
+                    <Icon
+                      size={16}
+                      strokeWidth={isSelected ? 2.5 : 2}
+                      className={isSelected ? 'text-white lya:text-lya-surface shrink-0' : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0'}
+                    />
                     <span>{filter.label}</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none ${
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
                         isSelected
                           ? 'bg-white/25 text-white lya:text-lya-surface'
-                          : 'bg-white dark:bg-gray-900/70 lya:bg-lya-surface text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
+                          : 'bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
                       }`}
                     >
                       {count}
@@ -893,8 +895,8 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
               })}
             </div>
 
-            {/* Indicador compacto de activas primero */}
-            <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-gray-200 dark:border-gray-800 lya:border-lya-border/30 text-[11px] font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 whitespace-nowrap shrink-0">
+            {/* Indicador compacto de activas */}
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200/80 dark:border-gray-800 lya:border-lya-border/40 shadow-sm text-[11px] font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/70 whitespace-nowrap shrink-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
               <span>{activeCountInView} activa{activeCountInView !== 1 ? 's' : ''}</span>
             </div>
@@ -924,7 +926,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                 type="button"
                 whileTap={{ scale: 0.95 }}
                 onClick={() => setSelectedTypeFilter('ALL')}
-                className="mt-5 px-5 py-2.5 rounded-xl bg-gray-200/80 md:hover:bg-gray-300/80 dark:bg-gray-800 dark:md:hover:bg-gray-700 lya:bg-lya-surface lya:border lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+                className="mt-5 px-5 py-2.5 rounded-full bg-white md:hover:bg-gray-100 dark:bg-gray-900 dark:md:hover:bg-gray-800 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black shadow-sm transition-colors outline-none"
               >
                 Ver todas las promociones
               </motion.button>
