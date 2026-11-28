@@ -932,7 +932,13 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
               </motion.button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <motion.div
+              key={selectedTypeFilter}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+            >
               {displayedPromotions.map(promo => {
                 const isActive = isPromoActive(promo);
                 const productCount = promo.applyToProducts?.length || 0;
@@ -944,7 +950,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                     layout="position"
                     transition={{ layout: { duration: 0.25, ease: "easeOut" } }}
                     key={promo.id}
-                    className={`bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] p-5 border shadow-sm flex flex-col transition-all duration-300 ${
+                    className={`bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] p-5 border shadow-sm flex flex-col transition-[background-color,border-color,opacity,filter,box-shadow] duration-300 ${
                       isActive 
                         ? 'border-orange-200 dark:border-orange-900/50 lya:border-lya-primary/40 shadow-orange-500/10 lya:shadow-lya-primary/10' 
                         : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/30 opacity-60 grayscale-[50%]'
@@ -1052,7 +1058,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
                   </motion.div>
                 );
               })}
-            </div>
+            </motion.div>
           )}
         </div>
       </motion.div>
@@ -1205,7 +1211,7 @@ export const PromotionsManagerTab = ({ isOpen, onClose, products, showToast }) =
         )}
       </AnimatePresence>
 
-      {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN NEO-BENTOO */}
+      {/* MODAL DE CONFIRMACIÓN DE ELIMINACIÓN NEO-BENTO */}
       <AnimatePresence>
         {promoToDelete && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
