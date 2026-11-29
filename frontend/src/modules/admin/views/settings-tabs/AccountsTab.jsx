@@ -45,17 +45,24 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   const baseUrl = import.meta.env.VITE_CLIENT_URL || window.location.origin;
   const displayBaseUrl = baseUrl.replace(/^https?:\/\//, '');
 
+  const setAccountsIfChanged = (incomingAccounts) => {
+    if (!Array.isArray(incomingAccounts)) return;
+    setAccounts((prev) =>
+      JSON.stringify(prev) === JSON.stringify(incomingAccounts) ? prev : incomingAccounts
+    );
+  };
+
   useEffect(() => {
     fetchAccountsData(true);
   }, []);
 
-  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Sin doble render por eco propio)
   useEffect(() => {
     const handleConfigUpdate = (updates) => {
       if (!updates) return;
 
       if (Array.isArray(updates.bank_accounts)) {
-        setAccounts(updates.bank_accounts);
+        setAccountsIfChanged(updates.bank_accounts);
 
         if (editingIdRef.current && !updates.bank_accounts.some(a => a.id === editingIdRef.current)) {
           resetForm();
@@ -66,7 +73,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
       }
 
       if (updates.whatsapp_number !== undefined && !isWhatsappFocusedRef.current) {
-        setWhatsappNumber(updates.whatsapp_number || '');
+        setWhatsappNumber((prev) => (prev === (updates.whatsapp_number || '') ? prev : (updates.whatsapp_number || '')));
       }
     };
 
@@ -89,7 +96,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
     try {
       const res = await client.get('/settings');
       if (res.data) {
-        if (Array.isArray(res.data.bank_accounts)) setAccounts(res.data.bank_accounts);
+        if (Array.isArray(res.data.bank_accounts)) setAccountsIfChanged(res.data.bank_accounts);
         if (res.data.whatsapp_number !== undefined && !isWhatsappFocusedRef.current) {
           setWhatsappNumber(res.data.whatsapp_number || '');
         }
@@ -167,7 +174,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
     
     try {
       await saveSettingsToDB({ bank_accounts: newAccounts });
-      setAccounts(newAccounts); 
+      setAccountsIfChanged(newAccounts); 
       resetForm(); 
     } catch (err) {
     } finally {
@@ -192,10 +199,12 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   const handleDeleteConfirm = async () => {
     if (!accountToDelete) return;
     setIsDeleting(true);
-    const newAccounts = accounts.filter(a => a.id !== accountToDelete.id);
+    const deletedId = accountToDelete.id;
+    const newAccounts = accounts.filter(a => a.id !== deletedId);
     try {
       await saveSettingsToDB({ bank_accounts: newAccounts });
-      setAccounts(newAccounts); 
+      setAccountsIfChanged(newAccounts); 
+      if (editingId === deletedId) resetForm();
       setAccountToDelete(null); 
     } catch (err) {
     } finally {
@@ -282,8 +291,8 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.4, ease: "easeOut" }}
-      className={`transition-all duration-300 ${globalScroll ? 'w-full flex flex-col space-y-6' : 'h-full w-full flex-1 flex flex-col overflow-hidden'}`}
+      transition={{ duration: 0.25, ease: "easeOut" }}
+      className={globalScroll ? 'w-full flex flex-col space-y-6' : 'h-full w-full flex-1 flex flex-col overflow-hidden'}
     >
       <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-start gap-4 ${globalScroll ? '' : 'mb-6 z-10'}`}>
         <div className="bg-emerald-500 lya:bg-lya-primary p-4 rounded-[1.5rem] text-white shadow-lg shrink-0">
@@ -305,7 +314,8 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
           {/* Tarjeta de WhatsApp */}
           <motion.div 
             whileHover={{ y: -2, scale: 1.01 }}
-            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col sm:flex-row items-center gap-6 transition-all"
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col sm:flex-row items-center gap-6 transition-[background-color,border-color,box-shadow] duration-200"
           >
             <div className="w-16 h-16 rounded-full bg-emerald-500/10 lya:bg-lya-primary/10 flex items-center justify-center shrink-0">
                 <MessageCircle size={32} className="text-emerald-500 lya:text-lya-primary" />
@@ -341,7 +351,8 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
           {/* 🚀 NUEVA TARJETA: QR DE TRANSFERENCIAS */}
           <motion.div 
             whileHover={{ y: -2, scale: 1.01 }}
-            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col sm:flex-row items-center gap-6 transition-all"
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col sm:flex-row items-center gap-6 transition-[background-color,border-color,box-shadow] duration-200"
           >
             <div className="w-16 h-16 rounded-full bg-orange-500/10 lya:bg-lya-secondary/10 flex items-center justify-center shrink-0">
                 <QrCode size={32} className="text-orange-500 lya:text-lya-secondary" />
@@ -427,7 +438,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   whileTap={!isSavingAccount ? { scale: 0.95 } : {}}
                   onClick={handleAddOrUpdate} 
                   disabled={isSavingAccount} 
-                  className="w-full py-4 bg-emerald-500 lya:bg-lya-primary text-white font-bold rounded-2xl shadow-lg shadow-emerald-500/20 md:hover:scale-105 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:md:hover:scale-100 outline-none"
+                  className="w-full py-4 bg-emerald-500 lya:bg-lya-primary text-white font-bold rounded-2xl shadow-lg shadow-emerald-500/20 md:hover:bg-emerald-600 lya:md:hover:opacity-90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
                 >
                   {isSavingAccount ? (
                       <><Loader2 className="animate-spin" size={20}/> Procesando...</>
@@ -460,77 +471,85 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   <Info size={18} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/40" />
               </div>
               
-              <div className={`space-y-4 pr-2 mb-6 custom-scrollbar ${globalScroll ? '' : 'flex-1 overflow-y-auto'}`}>
-                <AnimatePresence mode="popLayout">
-                  {accounts.length === 0 ? (
-                    <motion.div 
-                      initial={{ opacity: 0 }} 
-                      animate={{ opacity: 1 }} 
-                      exit={{ opacity: 0 }}
-                      className="h-full flex flex-col items-center justify-center text-gray-400 italic py-20"
-                    >
-                      <Sliders size={56} className="opacity-10 mb-4" />
-                      <p className="text-sm font-medium text-center">Aún no has agregado cuentas bancarias.</p>
-                    </motion.div>
-                  ) : (
-                    accounts.map((acc) => (
-                      <motion.div 
-                        key={acc.id} 
-                        layout="position" // 🔥 FIX: previene el parpadeo en las listas
-                        initial={{ opacity: 0, y: 10 }} 
-                        animate={{ opacity: 1, y: 0 }} 
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: animación rápida y directa
-                        className="group relative p-5 rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 bg-gray-50/50 dark:bg-gray-900/40 lya:bg-lya-bg/30 md:hover:shadow-md md:hover:border-gray-200 dark:md:hover:border-gray-600 lya:md:hover:border-lya-primary/30 transition-all flex justify-between items-start"
-                      >
-                        <div className="flex-1 pr-2 sm:pr-4 space-y-2 min-w-0">
-                          <p className="text-sm font-black text-gray-800 dark:text-white lya:text-lya-text tracking-tight flex items-center gap-2">
-                            <Landmark size={16} className="text-emerald-500 lya:text-lya-primary shrink-0" /> 
-                            <span className="truncate">{acc.bank_name}</span>
-                          </p>
-                          
-                          {acc.account_holder && (
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">Titular</span>
-                              <span className="text-gray-700 dark:text-gray-300 lya:text-lya-text/90 font-medium truncate">{acc.account_holder}</span>
-                            </div>
-                          )}
-                          
-                          {acc.account_number && (
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">Cuenta</span>
-                              <span className="font-mono font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{acc.account_number}</span>
-                            </div>
-                          )}
+              {/* 🔥 FIX: Contenedor interno relative + flex gap-4 (sin space-y-4 ni transition-all en cards) */}
+              <div className={`pr-2 mb-6 custom-scrollbar ${globalScroll ? '' : 'flex-1 overflow-y-auto'}`}>
+                {accounts.length === 0 ? (
+                  <motion.div 
+                    key="empty-accounts"
+                    initial={{ opacity: 0 }} 
+                    animate={{ opacity: 1 }} 
+                    transition={{ duration: 0.2, ease: "easeOut" }}
+                    className="h-full flex flex-col items-center justify-center text-gray-400 italic py-20"
+                  >
+                    <Sliders size={56} className="opacity-10 mb-4" />
+                    <p className="text-sm font-medium text-center">Aún no has agregado cuentas bancarias.</p>
+                  </motion.div>
+                ) : (
+                  <div className="relative flex flex-col gap-4 py-1 px-0.5">
+                    <AnimatePresence initial={false} mode="popLayout">
+                      {accounts.map((acc) => (
+                        <motion.div 
+                          key={acc.id} 
+                          layout="position"
+                          initial={{ opacity: 0, y: 8 }} 
+                          animate={{ opacity: 1, y: 0 }} 
+                          exit={{ opacity: 0, scale: 0.96 }}
+                          transition={{
+                            duration: 0.2,
+                            ease: "easeOut",
+                            layout: { duration: 0.22, ease: "easeOut" }
+                          }}
+                          className="group relative w-full p-5 rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 bg-gray-50/50 dark:bg-gray-900/40 lya:bg-lya-bg/30 md:hover:shadow-md md:hover:border-gray-200 dark:md:hover:border-gray-600 lya:md:hover:border-lya-primary/30 transition-[background-color,border-color,box-shadow] duration-200 flex justify-between items-start"
+                        >
+                          <div className="flex-1 pr-2 sm:pr-4 space-y-2 min-w-0">
+                            <p className="text-sm font-black text-gray-800 dark:text-white lya:text-lya-text tracking-tight flex items-center gap-2">
+                              <Landmark size={16} className="text-emerald-500 lya:text-lya-primary shrink-0" /> 
+                              <span className="truncate">{acc.bank_name}</span>
+                            </p>
+                            
+                            {acc.account_holder && (
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">Titular</span>
+                                <span className="text-gray-700 dark:text-gray-300 lya:text-lya-text/90 font-medium truncate">{acc.account_holder}</span>
+                              </div>
+                            )}
+                            
+                            {acc.account_number && (
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">Cuenta</span>
+                                <span className="font-mono font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{acc.account_number}</span>
+                              </div>
+                            )}
 
-                          {acc.clabe && (
-                            <div className="flex items-center gap-2 text-xs">
-                              <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">CLABE</span>
-                              <span className="font-mono font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{acc.clabe}</span>
-                            </div>
-                          )}
-                        </div>
+                            {acc.clabe && (
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="text-[10px] uppercase font-bold text-gray-400 w-12 sm:w-16 shrink-0">CLABE</span>
+                                <span className="font-mono font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{acc.clabe}</span>
+                              </div>
+                            )}
+                          </div>
 
-                        <div className="flex gap-2 flex-col shrink-0 ml-2">
-                          <motion.button 
-                            whileTap={{ scale: 0.9 }}
-                            onClick={() => editAccount(acc)} 
-                            className="p-2.5 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-xl shadow-sm text-blue-500 md:hover:scale-110 transition-transform border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 outline-none"
-                          >
-                            <Edit2 size={18}/>
-                          </motion.button>
-                          <motion.button 
-                            whileTap={{ scale: 0.9 }}
-                            onClick={() => confirmDeleteAccount(acc)} 
-                            className="p-2.5 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-xl shadow-sm text-red-500 md:hover:scale-110 transition-transform border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 outline-none"
-                          >
-                            <Trash2 size={18}/>
-                          </motion.button>
-                        </div>
-                      </motion.div>
-                    ))
-                  )}
-                </AnimatePresence>
+                          <div className="flex gap-2 flex-col shrink-0 ml-2">
+                            <motion.button 
+                              whileTap={{ scale: 0.9 }}
+                              onClick={() => editAccount(acc)} 
+                              className="p-2.5 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-xl shadow-sm text-blue-500 md:hover:bg-blue-50 dark:md:hover:bg-gray-700 transition-colors border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 outline-none"
+                            >
+                              <Edit2 size={18}/>
+                            </motion.button>
+                            <motion.button 
+                              whileTap={{ scale: 0.9 }}
+                              onClick={() => confirmDeleteAccount(acc)} 
+                              className="p-2.5 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-xl shadow-sm text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-700 transition-colors border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 outline-none"
+                            >
+                              <Trash2 size={18}/>
+                            </motion.button>
+                          </div>
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                )}
               </div>
 
               <div className="pt-6 border-t border-gray-100 dark:border-gray-700 lya:border-lya-border/20 shrink-0">
@@ -618,7 +637,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                 <motion.button 
                   whileTap={{ scale: 0.9 }}
                   onClick={(e) => { e.stopPropagation(); setPreviewQR(false); }} 
-                  className="absolute top-6 right-6 text-gray-400 md:hover:text-gray-800 dark:md:hover:text-white bg-gray-100 dark:bg-gray-800 lya:text-lya-text/40 lya:hover:text-lya-text lya:bg-lya-bg p-3 rounded-full transition-all md:hover:scale-110 outline-none select-none"
+                  className="absolute top-6 right-6 text-gray-400 md:hover:text-gray-800 dark:md:hover:text-white bg-gray-100 dark:bg-gray-800 lya:text-lya-text/40 lya:hover:text-lya-text lya:bg-lya-bg p-3 rounded-full transition-colors outline-none select-none"
                 >
                   <X size={20} strokeWidth={2.5} className="pointer-events-none" />
                 </motion.button>
@@ -725,7 +744,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                     whileTap={!isPrinting ? { scale: 0.95 } : {}}
                     onClick={(e) => { e.stopPropagation(); executeDownloadPDF(); }} 
                     disabled={isPrinting}
-                    className="flex-1 py-4 font-bold text-white bg-gray-900 dark:bg-emerald-500 lya:bg-lya-primary rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
+                    className="flex-1 py-4 font-bold text-white bg-gray-900 dark:bg-emerald-500 lya:bg-lya-primary rounded-2xl shadow-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
                   >
                     {isPrinting ? (
                       <><Loader2 className="animate-spin" size={18} /> Generando...</>
@@ -790,7 +809,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                     whileTap={!isDeleting ? { scale: 0.95 } : {}}
                     onClick={(e) => { e.stopPropagation(); handleDeleteConfirm(); }} 
                     disabled={isDeleting}
-                    className="flex-1 py-4 font-bold text-white bg-red-500 rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
+                    className="flex-1 py-4 font-bold text-white bg-red-500 rounded-2xl shadow-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
                   >
                     {isDeleting ? (
                       <><Loader2 className="animate-spin" size={20} /> Eliminando...</>
