@@ -27,7 +27,15 @@ const sortUsersByRole = (users, currentUserId) => {
       if (b.id === currentUserId) return 1;
     }
 
-    return 0;
+    // 🔥 Desempate estable para que las tarjetas nunca salten de orden tras un UPDATE en PostgreSQL
+    const dateA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const dateB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (dateA !== dateB) return dateA - dateB;
+
+    const nameCompare = (a?.fullName || '').localeCompare(b?.fullName || '', 'es', { sensitivity: 'base' });
+    if (nameCompare !== 0) return nameCompare;
+
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
   });
 };
 
@@ -115,6 +123,20 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
   const [selectedRoleFilter, setSelectedRoleFilter] = useState('ALL');
   const [trashRoleFilter, setTrashRoleFilter] = useState('ALL');
 
+  const upsertUserInState = (incomingUser) => {
+    if (!incomingUser?.id) return;
+    setSystemUsers((prev) => {
+      const exists = prev.some((u) => u.id === incomingUser.id);
+      if (exists) {
+        return prev.map((u) => (u.id === incomingUser.id ? { ...u, ...incomingUser } : u));
+      }
+      return [...prev, incomingUser];
+    });
+    setCurrentUser((prev) =>
+      prev && prev.id === incomingUser.id ? { ...prev, ...incomingUser } : prev
+    );
+  };
+
   useEffect(() => {
     // 🔥 Leemos la sesión para saber qué usuario está conectado actualmente
     const session = localStorage.getItem('lya_pos_session');
@@ -126,24 +148,13 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     fetchUsers(true);
   }, []);
 
-  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Alta, Edición, Suspensión y Restauración)
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Sin doble render ni parpadeo)
   useEffect(() => {
     const handleUsersUpdated = (payload) => {
-      if (payload?.user?.id) {
-        setSystemUsers((prev) => {
-          const exists = prev.some((u) => u.id === payload.user.id);
-          if (exists) {
-            return prev.map((u) => (u.id === payload.user.id ? { ...u, ...payload.user } : u));
-          }
-          if (payload.user.fullName || payload.user.username) {
-            return [...prev, payload.user];
-          }
-          return prev;
-        });
-
-        setCurrentUser((prev) =>
-          prev && prev.id === payload.user.id ? { ...prev, ...payload.user } : prev
-        );
+      const incoming = payload?.user;
+      if (incoming?.id && (incoming.fullName || incoming.username)) {
+        upsertUserInState(incoming);
+        return;
       }
       fetchUsers(false);
     };
@@ -179,7 +190,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
   const fetchUsers = async (isInitialLoad = false) => {
     if (isInitialLoad) setFetching(true);
     try {
-      // 🔥 Cache-busting para evitar respuestas viejas del navegador/PWA al restaurar o actualizar
+      // 🔥 Cache-busting para evitar respuestas viejas del navegador/PWA
       const res = await client.get('/users', { params: { _t: Date.now() } });
       if (Array.isArray(res.data)) {
         setSystemUsers(res.data);
@@ -221,20 +232,29 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     setLoading(true);
     
     try {
+      let savedUser = null;
+
       if (editingUserId) {
         const response = await client.put(`/users/${editingUserId}`, userForm);
+        savedUser = response.data?.user || null;
         if (response.data && response.data.changed === false) {
           showNotification('success', response.data.message);
         } else {
           showNotification('success', response.data.message || "Usuario actualizado exitosamente");
         }
       } else {
-        await client.post('/users', userForm);
+        const response = await client.post('/users', userForm);
+        savedUser = response.data?.user || null;
         showNotification('success', "¡Personal registrado y credenciales creadas!");
       }
 
+      if (savedUser?.id) {
+        upsertUserInState(savedUser);
+      } else {
+        await fetchUsers(false);
+      }
+
       resetUserForm();
-      await fetchUsers(false);
       setMobileView('list');
     } catch (e) {
       showNotification('error', e.response?.data?.message || "Error al procesar la transacción");
@@ -357,8 +377,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     <motion.div 
       initial={{ opacity: 0, y: 10 }} 
       animate={{ opacity: 1, y: 0 }} 
-      transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Transición inicial sin resorte
-      className={`flex flex-col w-full transition-all duration-300 ${globalScroll ? 'space-y-6 pb-4' : 'h-full flex-1 overflow-hidden'}`}
+      transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Sin transition-all para no chocar con Framer Motion
+      className={`flex flex-col w-full ${globalScroll ? 'space-y-6 pb-4' : 'h-full flex-1 overflow-hidden'}`}
     >
       {/* ENCABEZADO PRINCIPAL (Fijo en modo Fijo, libre con la página en modo Libre) */}
       <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-start gap-4 ${globalScroll ? '' : 'mb-5 sm:mb-6 z-10'}`}>
@@ -380,7 +400,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         <motion.button 
           whileTap={{ scale: 0.95 }}
           onClick={() => setMobileView('list')}
-          className={`flex-1 py-3 text-sm font-bold rounded-[14px] flex items-center justify-center gap-2 transition-all ${
+          className={`flex-1 py-3 text-sm font-bold rounded-[14px] flex items-center justify-center gap-2 transition-colors ${
             mobileView === 'list' 
               ? 'bg-white dark:bg-gray-700 lya:bg-lya-primary text-blue-600 dark:text-blue-400 lya:text-white shadow-sm' 
               : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
@@ -391,7 +411,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         <motion.button 
           whileTap={{ scale: 0.95 }}
           onClick={() => { resetUserForm(); setMobileView('form'); }}
-          className={`flex-1 py-3 text-sm font-bold rounded-[14px] flex items-center justify-center gap-2 transition-all ${
+          className={`flex-1 py-3 text-sm font-bold rounded-[14px] flex items-center justify-center gap-2 transition-colors ${
             mobileView === 'form' 
               ? 'bg-white dark:bg-gray-700 lya:bg-lya-primary text-blue-600 dark:text-blue-400 lya:text-white shadow-sm' 
               : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
@@ -544,7 +564,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                 whileTap={{ scale: 0.95 }}
                 onClick={handleUserSubmit} 
                 disabled={loading || !userForm.fullName || !userForm.username || (!editingUserId && !userForm.password) || ((!editingUserId || userForm.password.length > 0) && !isPasswordValid)}
-                className="flex-[2] py-4 bg-blue-600 md:hover:bg-blue-700 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 text-white font-bold rounded-2xl text-sm shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:md:hover:scale-100 disabled:md:hover:bg-blue-600"
+                className="flex-[2] py-4 bg-blue-600 md:hover:bg-blue-700 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 text-white font-bold rounded-2xl text-sm shadow-md transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:md:hover:bg-blue-600"
               >
                 {loading ? <><Loader2 className="animate-spin" size={18} /> Procesando...</> : <><Save size={18} /> {editingUserId ? 'Guardar Cambios' : 'Crear Usuario'}</>}
               </motion.button>
@@ -599,7 +619,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                         type="button"
                         whileTap={{ scale: 0.95 }}
                         onClick={() => setSelectedRoleFilter(filter.id)}
-                        className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
+                        className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-colors outline-none border shrink-0 ${
                           isSelected
                             ? filter.activeClass
                             : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
@@ -627,7 +647,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               )}
             </div>
             
-            {/* BLOQUE INFERIOR: TARJETAS DE USUARIOS (Sin popLayout para evitar congelamientos al restaurar) */}
+            {/* BLOQUE INFERIOR: TARJETAS DE USUARIOS (Sin transition-all en cards para eliminar parpadeos) */}
             <div className={globalScroll ? '' : 'flex-1 min-h-0 overflow-y-auto custom-scrollbar px-1 pt-1 pb-4 pr-2'}>
               {activeUsers.length === 0 ? (
                 <div className="p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
@@ -636,9 +656,9 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               ) : filteredActiveUsers.length === 0 ? (
                 <motion.div
                   key={`empty-${selectedRoleFilter}`}
-                  initial={{ opacity: 0, y: 8 }}
+                  initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
                   className="p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
                 >
                   <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
@@ -658,7 +678,13 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   </motion.button>
                 </motion.div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative">
+                <motion.div
+                  key={selectedRoleFilter}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative"
+                >
                   {filteredActiveUsers.map((usr) => {
                     // 🔥 FIX: Identificador Inteligente de Sesión Propia
                     const isMe = currentUser?.id === usr.id;
@@ -667,10 +693,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       <motion.div 
                         key={usr.id}
                         layout="position"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2, ease: "easeOut" }}
-                        className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-all flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
+                        transition={{ layout: { duration: 0.22, ease: "easeOut" } }}
+                        className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-[background-color,border-color,box-shadow] duration-200 flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
                       >
                         <div className="flex items-start justify-between mb-5">
                           
@@ -706,7 +730,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                               whileTap={!isMe ? { scale: 0.9 } : {}}
                               onClick={() => !isMe && editUser(usr)} 
                               disabled={actionLoadingId === usr.id || isMe}
-                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
+                              className={`p-2.5 rounded-xl transition-colors border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
                                 isMe 
                                   ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
                                   : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 lya:text-lya-primary disabled:opacity-50'
@@ -719,7 +743,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                               whileTap={!isMe ? { scale: 0.9 } : {}}
                               onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)} 
                               disabled={actionLoadingId === usr.id || isMe}
-                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
+                              className={`p-2.5 rounded-xl transition-colors border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
                                 isMe 
                                   ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
                                   : 'bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-600 disabled:opacity-50'
@@ -755,7 +779,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       </motion.div>
                     );
                   })}
-                </div>
+                </motion.div>
               )}
             </div>
           </div>
@@ -797,7 +821,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   <motion.button 
                     whileTap={{ scale: 0.9 }}
                     onClick={() => setIsTrashModalOpen(false)} 
-                    className="p-2.5 text-gray-400 md:hover:text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 dark:hover:text-white lya:bg-lya-bg lya:text-lya-text/40 lya:hover:text-lya-text lya:hover:bg-lya-border/30 rounded-xl transition-all"
+                    className="p-2.5 text-gray-400 md:hover:text-gray-700 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 dark:hover:text-white lya:bg-lya-bg lya:text-lya-text/40 lya:hover:text-lya-text lya:hover:bg-lya-border/30 rounded-xl transition-colors"
                   >
                     <X size={24} strokeWidth={2.5} />
                   </motion.button>
@@ -818,7 +842,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                             type="button"
                             whileTap={{ scale: 0.95 }}
                             onClick={() => setTrashRoleFilter(filter.id)}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
+                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors outline-none border shrink-0 ${
                               isSelected
                                 ? filter.activeClass
                                 : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
@@ -855,7 +879,13 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       <p className="text-gray-500 dark:text-gray-400 font-bold">No hay personal suspendido en este momento.</p>
                     </div>
                   ) : filteredInactiveUsers.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center p-10 text-center">
+                    <motion.div
+                      key={`trash-empty-${trashRoleFilter}`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, ease: "easeOut" }}
+                      className="flex flex-col items-center justify-center p-10 text-center"
+                    >
                       <div className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-surface p-5 rounded-[2rem] shadow-inner mb-4 transition-colors">
                         <UserX size={36} className="text-gray-300 dark:text-gray-700 lya:text-lya-text/30" strokeWidth={1.5} />
                       </div>
@@ -870,19 +900,23 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       >
                         Ver todos los suspendidos
                       </motion.button>
-                    </div>
+                    </motion.div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-4 relative">
+                    <motion.div
+                      key={trashRoleFilter}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, ease: "easeOut" }}
+                      className="grid grid-cols-1 gap-4 relative"
+                    >
                       {filteredInactiveUsers.map((usr) => {
                         const isMe = currentUser?.id === usr.id;
                         return (
                           <motion.div 
                             key={usr.id}
                             layout="position"
-                            initial={{ opacity: 0, y: 10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.2, ease: "easeOut" }}
-                            className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-opacity gap-4"
+                            transition={{ layout: { duration: 0.22, ease: "easeOut" } }}
+                            className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-[background-color,border-color,opacity,box-shadow] duration-200 gap-4"
                           >
                             
                             <div className="flex items-center gap-4 flex-1 min-w-0 pr-2">
@@ -912,7 +946,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                                   }
                                 }} 
                                 disabled={actionLoadingId === usr.id || isMe}
-                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
+                                className={`p-2.5 rounded-xl transition-colors border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
                                   isMe 
                                     ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
                                     : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 disabled:opacity-50'
@@ -925,7 +959,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                                 whileTap={!isMe ? { scale: 0.95 } : {}}
                                 onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)}
                                 disabled={actionLoadingId === usr.id || isMe}
-                                className={`flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all ${
+                                className={`flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors ${
                                   isMe 
                                     ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
                                     : 'bg-emerald-50 text-emerald-600 md:hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 dark:md:hover:bg-emerald-900/40 disabled:opacity-50'
@@ -940,7 +974,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                           </motion.div>
                         );
                       })}
-                    </div>
+                    </motion.div>
                   )}
                 </div>
               </motion.div>
