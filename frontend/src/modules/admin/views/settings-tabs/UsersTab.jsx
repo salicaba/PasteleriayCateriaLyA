@@ -353,16 +353,23 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         </motion.button>
       </div>
 
-      <div className={`flex-1 w-full relative flex flex-col ${globalScroll ? 'space-y-6' : 'overflow-y-auto custom-scrollbar pr-1 sm:pr-2 pb-4 space-y-6'}`}>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 items-start">
+      {/* 🔥 CONTENEDOR PRINCIPAL CON SCROLL INDEPENDIENTE EN ESCRITORIO */}
+      <div className={`flex-1 w-full relative flex flex-col ${globalScroll ? 'space-y-6' : 'min-h-0 overflow-y-auto lg:overflow-hidden custom-scrollbar pr-1 sm:pr-2 lg:pr-0 pb-4 lg:pb-0'}`}>
+        <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 ${globalScroll ? 'items-start' : 'lg:h-full lg:min-h-0 lg:grid-rows-[minmax(0,1fr)] lg:px-0.5 lg:pb-2'}`}>
           
-          <div className={`${mobileView === 'form' ? 'block' : 'hidden'} lg:block bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-8 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 h-fit lg:sticky lg:top-0`}>
-            <h3 className="font-bold text-gray-800 dark:text-white lya:text-lya-text mb-6 text-xl flex items-center gap-3 border-b border-gray-50 dark:border-gray-700 lya:border-lya-border/20 pb-4">
-              <Shield size={24} className="text-blue-500 lya:text-lya-primary" />
-              {editingUserId ? 'Editar Credenciales' : 'Registrar Empleado'}
-            </h3>
+          {/* 🔥 COLUMNA IZQUIERDA: FORMULARIO CON SCROLL INTERNO INDEPENDIENTE Y BOTONES SIEMPRE VISIBLES */}
+          <div className={`${mobileView === 'form' ? 'flex' : 'hidden'} lg:flex flex-col bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 overflow-hidden ${globalScroll ? 'h-fit lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]' : 'h-fit lg:self-start lg:max-h-full lg:min-h-0'}`}>
             
-            <div className="space-y-5">
+            {/* Encabezado fijo de la tarjeta */}
+            <div className="px-7 pt-7 pb-4 sm:px-8 sm:pt-8 shrink-0">
+              <h3 className="font-bold text-gray-800 dark:text-white lya:text-lya-text text-xl flex items-center gap-3 border-b border-gray-50 dark:border-gray-700 lya:border-lya-border/20 pb-4">
+                <Shield size={24} className="text-blue-500 lya:text-lya-primary" />
+                {editingUserId ? 'Editar Credenciales' : 'Registrar Empleado'}
+              </h3>
+            </div>
+            
+            {/* Campos desplazables independientemente */}
+            <div className="px-7 py-2 sm:px-8 space-y-5 flex-1 min-h-0 lg:overflow-y-auto custom-scrollbar">
               <div>
                 <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-1.5 flex items-center gap-1">
                   Nombre (Identificar) <Info size={12} title="Este nombre se imprime en el ticket" className="cursor-help" />
@@ -454,7 +461,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                 </AnimatePresence>
               </div>
 
-              <div>
+              <div className="pb-2">
                 <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-1.5">
                   Rol Asignado
                 </label>
@@ -474,28 +481,30 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   </div>
                 </div>
               </div>
+            </div>
 
-              <div className="pt-4 flex gap-3">
-                <motion.button 
-                  whileTap={{ scale: 0.95 }}
-                  onClick={resetUserForm} 
-                  className={`flex-1 py-4 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-300 lya:text-lya-text font-bold rounded-2xl text-sm md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors ${(!editingUserId && mobileView !== 'form') ? 'hidden lg:block' : ''}`}
-                >
-                  Cancelar
-                </motion.button>
-                <motion.button 
-                  whileTap={{ scale: 0.95 }}
-                  onClick={handleUserSubmit} 
-                  disabled={loading || !userForm.fullName || !userForm.username || (!editingUserId && !userForm.password) || ((!editingUserId || userForm.password.length > 0) && !isPasswordValid)}
-                  className="flex-[2] py-4 bg-blue-600 md:hover:bg-blue-700 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 text-white font-bold rounded-2xl text-sm shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:md:hover:scale-100 disabled:md:hover:bg-blue-600"
-                >
-                  {loading ? <><Loader2 className="animate-spin" size={18} /> Procesando...</> : <><Save size={18} /> {editingUserId ? 'Guardar Cambios' : 'Crear Usuario'}</>}
-                </motion.button>
-              </div>
+            {/* Botones fijos al pie de la tarjeta */}
+            <div className="px-7 pt-4 pb-7 sm:px-8 sm:pb-8 border-t border-gray-50 dark:border-gray-700/80 lya:border-lya-border/20 flex gap-3 shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface">
+              <motion.button 
+                whileTap={{ scale: 0.95 }}
+                onClick={resetUserForm} 
+                className={`flex-1 py-4 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-300 lya:text-lya-text font-bold rounded-2xl text-sm md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors ${(!editingUserId && mobileView !== 'form') ? 'hidden lg:block' : ''}`}
+              >
+                Cancelar
+              </motion.button>
+              <motion.button 
+                whileTap={{ scale: 0.95 }}
+                onClick={handleUserSubmit} 
+                disabled={loading || !userForm.fullName || !userForm.username || (!editingUserId && !userForm.password) || ((!editingUserId || userForm.password.length > 0) && !isPasswordValid)}
+                className="flex-[2] py-4 bg-blue-600 md:hover:bg-blue-700 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 text-white font-bold rounded-2xl text-sm shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:md:hover:scale-100 disabled:md:hover:bg-blue-600"
+              >
+                {loading ? <><Loader2 className="animate-spin" size={18} /> Procesando...</> : <><Save size={18} /> {editingUserId ? 'Guardar Cambios' : 'Crear Usuario'}</>}
+              </motion.button>
             </div>
           </div>
 
-          <div className={`${mobileView === 'list' ? 'block' : 'hidden'} lg:block lg:col-span-2 space-y-4`}>
+          {/* 🔥 COLUMNA DERECHA: LISTA DE USUARIOS CON SCROLL PROPIO INDEPENDIENTE */}
+          <div className={`${mobileView === 'list' ? 'block' : 'hidden'} lg:block lg:col-span-2 space-y-4 ${globalScroll ? '' : 'lg:h-full lg:min-h-0 lg:overflow-y-auto custom-scrollbar lg:pl-1 lg:pr-2.5 lg:pt-1 lg:pb-4'}`}>
             
             <div className="grid grid-cols-2 gap-4 mb-2">
                <StatCard 
