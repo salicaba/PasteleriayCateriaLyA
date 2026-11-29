@@ -7,6 +7,7 @@ import {
   Loader2, Save, Edit2, UserX, UserCheck, Info, List, ArchiveRestore, X, Check
 } from 'lucide-react';
 import client from '../../../../api/client';
+import { socket } from '../../../../api/socket';
 
 // 🔥 Jerarquía de roles (menor número = aparece primero)
 const ROLE_PRIORITY = {
@@ -125,6 +126,44 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     fetchUsers(true);
   }, []);
 
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO
+  useEffect(() => {
+    const handleUsersUpdated = (payload) => {
+      if (payload?.user?.id) {
+        setSystemUsers((prev) => {
+          const exists = prev.some((u) => u.id === payload.user.id);
+          if (payload.action === 'created') {
+            return exists
+              ? prev.map((u) => (u.id === payload.user.id ? { ...u, ...payload.user } : u))
+              : [...prev, payload.user];
+          }
+          if (exists) {
+            return prev.map((u) => (u.id === payload.user.id ? { ...u, ...payload.user } : u));
+          }
+          return prev;
+        });
+
+        setCurrentUser((prev) =>
+          prev && prev.id === payload.user.id ? { ...prev, ...payload.user } : prev
+        );
+      }
+      fetchUsers(false);
+    };
+
+    const handleReconnect = () => {
+      fetchUsers(false);
+    };
+
+    socket.on('users:updated', handleUsersUpdated);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('users:updated', handleUsersUpdated);
+      socket.off('connect', handleReconnect);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // EVALUADOR EN TIEMPO REAL
   useEffect(() => {
     const pwd = userForm.password;
@@ -147,7 +186,9 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         setSystemUsers(res.data);
       }
     } catch (err) {
-      showNotification('error', "Error de red al obtener los usuarios del sistema");
+      if (isInitialLoad) {
+        showNotification('error', "Error de red al obtener los usuarios del sistema");
+      }
     } finally {
       if (isInitialLoad) setFetching(false);
     }
@@ -210,7 +251,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
       const nextStatus = !currentStatus;
       await client.put(`/users/${id}`, { isActive: nextStatus });
       showNotification('success', nextStatus ? "Acceso al POS activado" : "Acceso revocado correctamente");
-      setSystemUsers(systemUsers.map(u => u.id === id ? { ...u, isActive: nextStatus } : u));
+      setSystemUsers(prev => prev.map(u => u.id === id ? { ...u, isActive: nextStatus } : u));
     } catch (e) {
       showNotification('error', "No se pudo cambiar el estado de la credencial");
     } finally {

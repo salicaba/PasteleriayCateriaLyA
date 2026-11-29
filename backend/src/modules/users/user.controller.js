@@ -90,6 +90,24 @@ export const createUser = async (req, res) => {
       role: role || 'Empleado'
     });
 
+    const safeUser = {
+      id: newUser.id,
+      fullName: newUser.fullName,
+      username: newUser.username,
+      email: newUser.email,
+      role: newUser.role,
+      isActive: newUser.isActive,
+      createdAt: newUser.createdAt
+    };
+
+    // 🔥 TIEMPO REAL: Notificar a todas las pantallas de Control de Usuarios
+    try {
+      const io = getIO();
+      io.emit('users:updated', { action: 'created', user: safeUser });
+    } catch (err) {
+      console.warn("⚠️ Socket.io no está listo para emitir users:updated.");
+    }
+
     // 🔥 Solo intentamos mandar correo SI realmente escribió uno
     if (parsedEmail) {
       const htmlTemplate = `
@@ -115,14 +133,7 @@ export const createUser = async (req, res) => {
       message: parsedEmail 
         ? 'Usuario creado exitosamente. Se enviaron las credenciales por correo.'
         : 'Usuario creado exitosamente.', // Mensaje limpio si no hubo correo
-      user: {
-        id: newUser.id,
-        fullName: newUser.fullName,
-        username: newUser.username,
-        email: newUser.email,
-        role: newUser.role,
-        isActive: newUser.isActive
-      }
+      user: safeUser
     });
   } catch (error) {
     res.status(500).json({ message: 'Error al crear usuario', error: error.message });
@@ -143,12 +154,15 @@ export const updateUser = async (req, res) => {
     let passwordChanged = false;
     let changesMade = false;
 
-    // 🔥 FIX: Si lo borran en la actualización, lo volvemos null de forma segura
-    const parsedEmail = email && email.trim() !== '' ? email.trim() : null;
+    // 🔥 FIX: Solo tocamos el correo si realmente vino en la petición (protege el toggle de suspensión)
+    const hasEmailField = email !== undefined;
+    const parsedEmail = hasEmailField
+      ? (email && email.trim() !== '' ? email.trim() : null)
+      : user.email;
 
     if (fullName && fullName !== user.fullName) { user.fullName = fullName; changesMade = true; }
     if (username && username !== user.username) { user.username = username; changesMade = true; }
-    if (parsedEmail !== user.email) { user.email = parsedEmail; changesMade = true; }
+    if (hasEmailField && parsedEmail !== user.email) { user.email = parsedEmail; changesMade = true; }
     if (role && role !== user.role) { user.role = role; changesMade = true; }
     if (isActive !== undefined && isActive !== user.isActive) { user.isActive = isActive; changesMade = true; }
 
@@ -170,27 +184,40 @@ export const updateUser = async (req, res) => {
       changesMade = true;
     }
 
+    const safeUser = {
+      id: user.id,
+      fullName: user.fullName,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      isActive: user.isActive,
+      createdAt: user.createdAt
+    };
+
     if (!changesMade) {
       return res.json({ 
         changed: false, 
         message: 'No se detectaron cambios. No se envió ninguna notificación.',
-        user: { id: user.id, fullName: user.fullName, username: user.username, email: user.email, role: user.role, isActive: user.isActive }
+        user: safeUser
       });
     }
 
     await user.save();
 
-    // 🔥 KILL-SWITCH EN TIEMPO REAL: Apuntamos SOLO a la sala del usuario
-    if (!user.isActive) {
-      try {
-        const io = getIO();
+    // 🔥 TIEMPO REAL: Kickout si se suspende, actualización de sesión si sigue activo, y broadcast al panel
+    try {
+      const io = getIO();
+      if (!user.isActive) {
         io.to(`user_${user.id}`).emit('auth:kickout', { userId: user.id });
-      } catch (err) {
-        console.warn("⚠️ Socket.io no está listo para emitir el evento de kickout.");
+      } else {
+        io.to(`user_${user.id}`).emit('auth:profile_updated', { user: safeUser });
       }
+      io.emit('users:updated', { action: 'updated', user: safeUser });
+    } catch (err) {
+      console.warn("⚠️ Socket.io no está listo para emitir eventos de usuario.");
     }
 
-    const targetEmail = parsedEmail || user.email; 
+    const targetEmail = user.email; 
     
     // Solo enviamos correo si se guardó uno válido
     if (changesMade && targetEmail) {
@@ -217,7 +244,7 @@ export const updateUser = async (req, res) => {
     res.json({
       changed: true,
       message: 'Usuario actualizado exitosamente.',
-      user: { id: user.id, fullName: user.fullName, username: user.username, email: user.email, role: user.role, isActive: user.isActive }
+      user: safeUser
     });
   } catch (error) {
     res.status(500).json({ message: 'Error al actualizar usuario', error: error.message });
@@ -238,12 +265,13 @@ export const deleteUser = async (req, res) => {
     user.sessionExpiresAt = null;
     await user.save();
 
-    // 🔥 KILL-SWITCH EN TIEMPO REAL: Apuntamos SOLO a la sala del usuario
+    // 🔥 TIEMPO REAL: Kickout al usuario y actualización del panel de Personal
     try {
       const io = getIO();
       io.to(`user_${user.id}`).emit('auth:kickout', { userId: user.id });
+      io.emit('users:updated', { action: 'deleted', user: { id: user.id, isActive: user.isActive } });
     } catch (err) {
-      console.warn("⚠️ Socket.io no está listo para emitir el evento de kickout.");
+      console.warn("⚠️ Socket.io no está listo para emitir eventos de desactivación.");
     }
 
     res.json({ message: 'Usuario desactivado correctamente', user: { id: user.id, isActive: user.isActive } });

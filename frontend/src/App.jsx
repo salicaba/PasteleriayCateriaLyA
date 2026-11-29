@@ -168,6 +168,19 @@ function App() {
     localStorage.setItem('lya_global_scroll', JSON.stringify(globalScroll));
   }, [globalScroll]);
 
+  // 🔥 Sincroniza Fijos / Libre si hay dos pestañas abiertas en el mismo navegador
+  useEffect(() => {
+    const handleStorageSync = (e) => {
+      if (e.key === 'lya_global_scroll' && e.newValue !== null) {
+        try {
+          setGlobalScroll(JSON.parse(e.newValue));
+        } catch (err) {}
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(new Date());
@@ -430,11 +443,51 @@ function App() {
       }
     };
 
+    // 🔥 TIEMPO REAL: Actualiza nombre, usuario y rol/permisos en vivo sin recargar
+    const handleProfileUpdated = (data) => {
+      if (!data?.user || data.user.id !== user.id) return;
+
+      const updatedUserData = { ...user, ...data.user };
+      const roleChanged = data.user.role && data.user.role !== user.role;
+
+      const savedSession = localStorage.getItem('lya_pos_session');
+      if (savedSession) {
+        try {
+          const parsed = JSON.parse(savedSession);
+          localStorage.setItem('lya_pos_session', JSON.stringify({
+            ...parsed,
+            userData: updatedUserData
+          }));
+        } catch (e) {}
+      }
+
+      const savedLegacyUser = localStorage.getItem('lya_user');
+      if (savedLegacyUser) {
+        try {
+          const parsedLegacy = JSON.parse(savedLegacyUser);
+          localStorage.setItem('lya_user', JSON.stringify({
+            ...parsedLegacy,
+            ...data.user
+          }));
+        } catch (e) {}
+      }
+
+      setUser(updatedUserData);
+
+      if (roleChanged) {
+        toast(`Tu rol ha sido actualizado a ${data.user.role}.`, {
+          icon: <div className="bg-blue-100 dark:bg-blue-900/30 p-1 rounded-full"><Shield className="w-5 h-5 text-blue-600 dark:text-blue-400" /></div>,
+        });
+      }
+    };
+
     socket.on('auth:kickout', handleKickout);
+    socket.on('auth:profile_updated', handleProfileUpdated);
 
     return () => {
       socket.off('connect', joinRoom);
       socket.off('auth:kickout', handleKickout);
+      socket.off('auth:profile_updated', handleProfileUpdated);
     };
   }, [user]);
 

@@ -1,5 +1,5 @@
 // src/modules/admin/views/settings-tabs/AccountsTab.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom'; // 🚀 IMPORTACIÓN CLAVE PARA CUBRIR TODA LA PANTALLA
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react'; // 🚀 IMPORTACIÓN DEL QR
 import client from '../../../../api/client';
+import { socket } from '../../../../api/socket';
 import html2pdf from 'html2pdf.js';
 
 export const AccountsTab = ({ showNotification, globalScroll }) => {
@@ -32,26 +33,73 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   const [previewQR, setPreviewQR] = useState(false);
   const [isPrintingQR, setIsPrintingQR] = useState(false);
 
+  // 🔥 Refs para no pisar el input de WhatsApp si el usuario está escribiendo en ese momento
+  const isWhatsappFocusedRef = useRef(false);
+  const editingIdRef = useRef(null);
+  const accountToDeleteRef = useRef(null);
+
+  useEffect(() => { editingIdRef.current = editingId; }, [editingId]);
+  useEffect(() => { accountToDeleteRef.current = accountToDelete; }, [accountToDelete]);
+
   // 🚀 OBTENER DOMINIO PARA EL QR
   const baseUrl = import.meta.env.VITE_CLIENT_URL || window.location.origin;
   const displayBaseUrl = baseUrl.replace(/^https?:\/\//, '');
 
   useEffect(() => {
-    fetchAccountsData();
+    fetchAccountsData(true);
   }, []);
 
-  const fetchAccountsData = async () => {
-    setFetching(true);
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO
+  useEffect(() => {
+    const handleConfigUpdate = (updates) => {
+      if (!updates) return;
+
+      if (Array.isArray(updates.bank_accounts)) {
+        setAccounts(updates.bank_accounts);
+
+        if (editingIdRef.current && !updates.bank_accounts.some(a => a.id === editingIdRef.current)) {
+          resetForm();
+        }
+        if (accountToDeleteRef.current && !updates.bank_accounts.some(a => a.id === accountToDeleteRef.current.id)) {
+          setAccountToDelete(null);
+        }
+      }
+
+      if (updates.whatsapp_number !== undefined && !isWhatsappFocusedRef.current) {
+        setWhatsappNumber(updates.whatsapp_number || '');
+      }
+    };
+
+    const handleReconnect = () => {
+      fetchAccountsData(false);
+    };
+
+    socket.on('config:update', handleConfigUpdate);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('config:update', handleConfigUpdate);
+      socket.off('connect', handleReconnect);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const fetchAccountsData = async (isInitialLoad = true) => {
+    if (isInitialLoad) setFetching(true);
     try {
       const res = await client.get('/settings');
       if (res.data) {
         if (Array.isArray(res.data.bank_accounts)) setAccounts(res.data.bank_accounts);
-        if (res.data.whatsapp_number) setWhatsappNumber(res.data.whatsapp_number);
+        if (res.data.whatsapp_number !== undefined && !isWhatsappFocusedRef.current) {
+          setWhatsappNumber(res.data.whatsapp_number || '');
+        }
       }
     } catch (err) {
-      showNotification('error', "Error al obtener la configuración de cuentas");
+      if (isInitialLoad) {
+        showNotification('error', "Error al obtener la configuración de cuentas");
+      }
     } finally {
-      setFetching(false);
+      if (isInitialLoad) setFetching(false);
     }
   };
 
@@ -273,6 +321,8 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                 type="text" 
                 value={whatsappNumber} 
                 onChange={handleWhatsappChange} 
+                onFocus={() => { isWhatsappFocusedRef.current = true; }}
+                onBlur={() => { isWhatsappFocusedRef.current = false; }}
                 placeholder="Ej. 961 123 4567" 
                 className="w-full sm:w-40 px-4 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-emerald-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text font-bold" 
               />

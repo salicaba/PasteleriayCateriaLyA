@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Printer, Wifi, Usb, RefreshCw, AlertCircle, Barcode, Keyboard, Loader2, Power, PowerOff, Check } from 'lucide-react';
 import client from '../../../../api/client';
+import { socket } from '../../../../api/socket';
 
 export const HardwareTab = ({ showNotification, globalScroll }) => {
   // 🔥 Añadimos "enabled" por defecto en false
@@ -18,7 +19,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
   const [saveStatus, setSaveStatus] = useState('idle');
   const [fetching, setFetching] = useState(true);
 
-  // Refs para autoguardado sin condiciones de carrera
+  // Refs para autoguardado sin condiciones de carrera ni bucles de socket
   const latestConfigRef = useRef({
     printer_config: { enabled: false, type: 'usb', interface: '' },
     barcode_config: { autoAdd: true }
@@ -31,7 +32,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
 
   useEffect(() => {
     isMountedRef.current = true;
-    fetchHardwareConfig();
+    fetchHardwareConfig(true);
 
     return () => {
       isMountedRef.current = false;
@@ -46,12 +47,76 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchHardwareConfig = async () => {
-    setFetching(true);
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Anti-bucle y sin pisar edición local)
+  useEffect(() => {
+    const applyIncomingConfig = (data) => {
+      if (!data) return;
+      if (isSavingRef.current || debounceTimerRef.current) return;
+
+      const currentPrinter = latestConfigRef.current.printer_config;
+      const currentBarcode = latestConfigRef.current.barcode_config;
+
+      let nextPrinter = currentPrinter;
+      let nextBarcode = currentBarcode;
+      let printerChanged = false;
+      let barcodeChanged = false;
+
+      if (data.printer_config && typeof data.printer_config === 'object') {
+        const mergedPrinter = { enabled: false, type: 'usb', interface: '', ...data.printer_config };
+        if (JSON.stringify(mergedPrinter) !== JSON.stringify(currentPrinter)) {
+          nextPrinter = mergedPrinter;
+          printerChanged = true;
+        }
+      }
+
+      if (data.barcode_config && typeof data.barcode_config === 'object') {
+        const mergedBarcode = { autoAdd: true, ...data.barcode_config };
+        if (JSON.stringify(mergedBarcode) !== JSON.stringify(currentBarcode)) {
+          nextBarcode = mergedBarcode;
+          barcodeChanged = true;
+        }
+      }
+
+      if (printerChanged || barcodeChanged) {
+        latestConfigRef.current = {
+          printer_config: nextPrinter,
+          barcode_config: nextBarcode
+        };
+        if (printerChanged) {
+          setPrinterConfig(nextPrinter);
+          setPrinterStatus('unknown');
+        }
+        if (barcodeChanged) {
+          setBarcodeConfig(nextBarcode);
+        }
+      }
+    };
+
+    const handleConfigUpdate = (updates) => {
+      applyIncomingConfig(updates);
+    };
+
+    const handleReconnect = () => {
+      if (!isSavingRef.current && !debounceTimerRef.current) {
+        fetchHardwareConfig(false);
+      }
+    };
+
+    socket.on('config:update', handleConfigUpdate);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('config:update', handleConfigUpdate);
+      socket.off('connect', handleReconnect);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const fetchHardwareConfig = async (isInitialLoad = true) => {
+    if (isInitialLoad) setFetching(true);
     try {
       const res = await client.get('/settings');
       if (res.data) {
-        // Combinamos la respuesta con los valores por defecto para no perder la estructura
         const nextPrinter = res.data.printer_config
           ? { enabled: false, type: 'usb', interface: '', ...res.data.printer_config }
           : { enabled: false, type: 'usb', interface: '' };
@@ -67,9 +132,11 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
         setBarcodeConfig(nextBarcode);
       }
     } catch (err) {
-      showNotification('error', "Error al obtener la configuración de hardware");
+      if (isInitialLoad) {
+        showNotification('error', "Error al obtener la configuración de hardware");
+      }
     } finally {
-      setFetching(false);
+      if (isInitialLoad) setFetching(false);
     }
   };
 
