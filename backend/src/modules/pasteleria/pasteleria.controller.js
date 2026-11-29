@@ -4,6 +4,7 @@ import sequelize from '../../config/database.js';
 import PasteleriaOrder from './PasteleriaOrder.model.js';
 import BusinessConfig from '../settings/BusinessConfig.model.js';
 import Transaction from '../cash/Transaction.model.js'; 
+import { getIO } from '../../config/socket.js';
 
 // 🔥 1. IMPORTAMOS SUPABASE PARA EL STORAGE
 import { createClient } from '@supabase/supabase-js';
@@ -12,6 +13,19 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_KEY;
 const supabase = createClient(supabaseUrl, supabaseKey);
+
+// 🔥 HELPER TIEMPO REAL: Emite el pedido ligero (sin imagenesReferencia) a todos los clientes
+const emitPasteleriaUpdate = (action, pedidoInstance) => {
+  try {
+    const io = getIO();
+    if (!io || !pedidoInstance) return;
+    const raw = typeof pedidoInstance.toJSON === 'function' ? pedidoInstance.toJSON() : { ...pedidoInstance };
+    const { imagenesReferencia, ...pedidoLigero } = raw;
+    io.emit('pasteleria:updated', { action, pedido: pedidoLigero });
+  } catch (err) {
+    console.warn('⚠️ Socket.io no está listo para emitir pasteleria:updated:', err.message);
+  }
+};
 
 // ==========================================
 // 🎂 OBTENCIÓN DE PEDIDOS
@@ -164,6 +178,8 @@ export const createPedido = async (req, res) => {
       abonos: abonosParaGuardar 
     });
 
+    emitPasteleriaUpdate('created', nuevoPedido);
+
     res.status(201).json({ data: nuevoPedido });
   } catch (error) {
     console.error("🔥 Error crítico al crear pedido:", error);
@@ -248,6 +264,8 @@ export const updatePedido = async (req, res) => {
     await pedido.update(updateData, { transaction: t });
     
     await t.commit();
+    emitPasteleriaUpdate('updated', pedido);
+
     res.json({ data: pedido });
   } catch (error) {
     await t.rollback();
@@ -307,6 +325,8 @@ export const addAbono = async (req, res) => {
     pedido.abonos = [...abonosActuales, nuevoAbono];
     await pedido.save();
 
+    emitPasteleriaUpdate('abono', pedido);
+
     res.json({ data: pedido });
   } catch (error) {
     console.error("Error al registrar abono:", error);
@@ -346,6 +366,8 @@ export const updateEstado = async (req, res) => {
       );
     }
 
+    emitPasteleriaUpdate('status', pedido);
+
     res.json({ data: pedido });
   } catch (error) {
     console.error("Error al actualizar estado:", error);
@@ -362,6 +384,8 @@ export const entregarPedido = async (req, res) => {
 
     pedido.estado = 'entregado';
     await pedido.save();
+
+    emitPasteleriaUpdate('delivered', pedido);
 
     res.json({ message: 'Pedido entregado correctamente', data: pedido });
   } catch (error) {
@@ -401,6 +425,8 @@ export const cancelarPedido = async (req, res) => {
     );
 
     await t.commit();
+    emitPasteleriaUpdate('cancelled', pedido);
+
     res.json({ message: 'Pedido cancelado y dinero descontado de caja correctamente', data: pedido });
   } catch (error) {
     await t.rollback();

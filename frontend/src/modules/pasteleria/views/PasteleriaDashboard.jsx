@@ -334,7 +334,7 @@ export default function PasteleriaDashboard() {
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 pb-20">
           {pedidosFiltrados.length === 0 ? (
             <motion.div 
-              initial={{ opacity: 0, scale: 0.9 }} 
+              initial={{ opacity: 0, scale: 0.95 }} 
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.2, ease: "easeOut" }} 
               className="flex flex-col items-center justify-center py-20 text-gray-400 dark:text-gray-600 lya:text-lya-text/50"
@@ -343,8 +343,14 @@ export default function PasteleriaDashboard() {
               <p className="text-xl font-bold">{searchQuery ? `No se encontró el pedido "${searchQuery}"` : 'No hay pedidos en esta sección'}</p>
             </motion.div>
           ) : (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 content-start">
-              <AnimatePresence>
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 content-start relative"
+            >
+              <AnimatePresence initial={false}>
                 {pedidosFiltrados.map((pedido) => {
                   const finanzas = calcularFinanzas(pedido);
                   const fechaRaw = new Date(pedido.fechaEntrega);
@@ -359,13 +365,16 @@ export default function PasteleriaDashboard() {
                     <motion.div
                       key={pedido.id} 
                       layout="position" 
-                      layoutId={`dash-card-${pedido.id}`} 
-                      initial={{ opacity: 0, scale: 0.9, y: 20 }} 
-                      animate={{ opacity: 1, scale: 1, y: 0 }} 
-                      exit={{ opacity: 0, scale: 0.8, y: -20 }}
-                      transition={{ duration: 0.2, ease: "easeOut" }} 
+                      initial={{ opacity: 0, y: 10 }} 
+                      animate={{ opacity: 1, y: 0 }} 
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{
+                        duration: 0.2,
+                        ease: "easeOut",
+                        layout: { duration: 0.22, ease: "easeOut" }
+                      }} 
                       onClick={() => abrirDetalles(pedido)} 
-                      className={`cursor-pointer relative overflow-hidden rounded-[2rem] border p-5 shadow-sm transition-colors duration-300 flex flex-col justify-between h-full bg-white dark:bg-gray-900 lya:bg-lya-surface transform-gpu antialiased
+                      className={`cursor-pointer relative overflow-hidden rounded-[2rem] border p-5 shadow-sm transition-[background-color,border-color,box-shadow] duration-200 flex flex-col justify-between h-full bg-white dark:bg-gray-900 lya:bg-lya-surface transform-gpu antialiased
                         ${finanzas.requiereLiquidacionUrgente ? 'border-rose-500/50 shadow-rose-500/10 lya:border-rose-500/50' : 'border-gray-100 dark:border-gray-800 md:hover:border-emerald-400/50 lya:border-lya-border/30 lya:md:hover:border-lya-secondary/50'}
                         ${isAtrasado ? 'border-orange-500/50 shadow-orange-500/10' : ''}`}
                     >
@@ -403,7 +412,7 @@ export default function PasteleriaDashboard() {
                         </div>
                         
                         <div className="h-1.5 w-full bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 rounded-full overflow-hidden mb-4">
-                          <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min((finanzas.totalPagado / pedido.costoTotal) * 100, 100)}%` }} className={`h-full ${finanzas.estaLiquidado ? 'bg-emerald-500 lya:bg-lya-secondary' : 'bg-amber-400 lya:bg-lya-primary'}`} />
+                          <motion.div initial={false} animate={{ width: `${Math.min((finanzas.totalPagado / pedido.costoTotal) * 100, 100)}%` }} className={`h-full ${finanzas.estaLiquidado ? 'bg-emerald-500 lya:bg-lya-secondary' : 'bg-amber-400 lya:bg-lya-primary'}`} />
                         </div>
 
                         <div className="flex justify-between items-center">
@@ -437,7 +446,7 @@ export default function PasteleriaDashboard() {
                             </motion.button>
 
                             {!finanzas.estaLiquidado && (
-                              <motion.button whileTap={{ scale: 0.95 }} onClick={(e) => { e.stopPropagation(); abrirModalAbono(pedido); }} className="bg-emerald-500 hover:bg-emerald-600 lya:bg-lya-secondary lya:hover:bg-lya-secondary/90 text-white lya:text-lya-surface px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm">
+                              <motion.button whileTap={{ scale: 0.95 }} onClick={(e) => { e.stopPropagation(); abrirModalAbono(pedido); }} className="bg-emerald-500 hover:bg-emerald-600 lya:bg-lya-secondary lya:hover:bg-lya-secondary/90 text-white lya:text-lya-surface px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-sm">
                                 <DollarSign size={14} className="inline mr-1" /> Abonar
                               </motion.button>
                             )}

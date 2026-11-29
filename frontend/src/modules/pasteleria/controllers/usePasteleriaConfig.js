@@ -1,6 +1,7 @@
 // frontend/src/modules/pasteleria/controllers/usePasteleriaConfig.js
 import { useState, useEffect, useCallback } from 'react';
 import client from '../../../api/client';
+import { socket } from '../../../api/socket';
 
 const DEFAULT_CONFIG = {
   categorias: [],
@@ -16,29 +17,58 @@ export const usePasteleriaConfig = () => {
   
   const [isLoading, setIsLoading] = useState(true);
 
+  const applyConfigIfChanged = useCallback((incoming) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    setConfig((prev) => {
+      if (JSON.stringify(prev) === JSON.stringify(incoming)) return prev;
+      localStorage.setItem('lya_pasteleria_config', JSON.stringify(incoming));
+      return incoming;
+    });
+  }, []);
+
   // 1. OBTENCIÓN DESDE LA BASE DE DATOS
-  const fetchConfig = useCallback(async () => {
-    setIsLoading(true);
+  const fetchConfig = useCallback(async (isInitialLoad = true) => {
+    if (isInitialLoad) setIsLoading(true);
     try {
       // Apuntamos a la ruta maestra de configuración
       const res = await client.get('/settings'); 
       // Buscamos nuestra llave específica
       const data = res.data?.pasteleria_config || DEFAULT_CONFIG;
       
-      setConfig(data);
-      localStorage.setItem('lya_pasteleria_config', JSON.stringify(data)); 
+      applyConfigIfChanged(data);
     } catch (error) {
       console.error("Error obteniendo config de BD, usando caché local:", error);
-      if (!config) setConfig(DEFAULT_CONFIG);
+      if (isInitialLoad && !config) setConfig(DEFAULT_CONFIG);
     } finally {
-      setIsLoading(false);
+      if (isInitialLoad) setIsLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [applyConfigIfChanged]);
 
   useEffect(() => {
-    fetchConfig();
+    fetchConfig(true);
   }, [fetchConfig]);
+
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL DEL CATÁLOGO VÍA SOCKET.IO
+  useEffect(() => {
+    const handleConfigUpdate = (updates) => {
+      if (updates?.pasteleria_config && typeof updates.pasteleria_config === 'object') {
+        applyConfigIfChanged(updates.pasteleria_config);
+      }
+    };
+
+    const handleReconnect = () => {
+      fetchConfig(false);
+    };
+
+    socket.on('config:update', handleConfigUpdate);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('config:update', handleConfigUpdate);
+      socket.off('connect', handleReconnect);
+    };
+  }, [applyConfigIfChanged, fetchConfig]);
 
   // 2. PERSISTENCIA REAL EN BASE DE DATOS
   const updateConfig = async (newConfig) => {

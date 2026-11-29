@@ -1,6 +1,7 @@
 // src/modules/pasteleria/controllers/usePedidosController.js
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
+import { socket } from '../../../api/socket';
 import { 
   fetchPedidosPasteleria, 
   actualizarEstadoPedidoReal,
@@ -9,6 +10,12 @@ import {
   editarPedidoReal,
   fetchPedidoByIdReal
 } from '../models/pedidosModel';
+
+const toLightweightPedido = (pedido) => {
+  if (!pedido) return pedido;
+  const { imagenesReferencia, ...ligero } = pedido;
+  return ligero;
+};
 
 export const usePedidosController = () => {
   const [pedidos, setPedidos] = useState([]);
@@ -36,15 +43,116 @@ export const usePedidosController = () => {
 
   const [refundConfirmModal, setRefundConfirmModal] = useState({ isOpen: false, datosPedido: null, devolucion: 0 });
 
+  // 🔥 Ref para saber si el detalle de un pedido específico está abierto al recibir actualización
+  const detalleOpenIdRef = useRef(null);
   useEffect(() => {
-    loadPedidos();
+    detalleOpenIdRef.current = detalleModal.isOpen ? detalleModal.pedido?.id || null : null;
+  }, [detalleModal.isOpen, detalleModal.pedido?.id]);
+
+  const upsertPedidoInState = (incoming) => {
+    if (!incoming?.id) return;
+    const ligero = toLightweightPedido(incoming);
+
+    setPedidos((prev) => {
+      const idx = prev.findIndex((p) => p.id === ligero.id);
+      if (idx !== -1) {
+        const merged = { ...prev[idx], ...ligero };
+        if (JSON.stringify(prev[idx]) === JSON.stringify(merged)) return prev;
+        return prev.map((p) => (p.id === ligero.id ? merged : p));
+      }
+      return [ligero, ...prev];
+    });
+  };
+
+  useEffect(() => {
+    loadPedidos(true);
   }, []);
 
-  const loadPedidos = async () => {
-    setLoading(true);
-    const data = await fetchPedidosPasteleria();
-    setPedidos(data);
-    setLoading(false);
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Pedidos, Agenda y Modales Abiertos)
+  useEffect(() => {
+    const handlePasteleriaUpdated = async (payload) => {
+      const incoming = payload?.pedido;
+      const action = payload?.action;
+
+      if (!incoming?.id) {
+        loadPedidos(false);
+        return;
+      }
+
+      const ligero = toLightweightPedido(incoming);
+      upsertPedidoInState(ligero);
+
+      // Si el modal de detalles está abierto en este mismo pedido, lo actualizamos en vivo
+      if (detalleOpenIdRef.current === ligero.id) {
+        setDetalleModal((prev) =>
+          prev.isOpen && prev.pedido?.id === ligero.id
+            ? { ...prev, pedido: { ...prev.pedido, ...ligero } }
+            : prev
+        );
+
+        // Si hubo una edición completa, refrescamos también las imágenes de referencia
+        if (action === 'updated') {
+          const pedidoCompleto = await fetchPedidoByIdReal(ligero.id);
+          if (pedidoCompleto && detalleOpenIdRef.current === ligero.id) {
+            setDetalleModal((prev) =>
+              prev.isOpen && prev.pedido?.id === ligero.id
+                ? { ...prev, pedido: pedidoCompleto }
+                : prev
+            );
+          }
+        }
+      }
+
+      // Si el modal de abono está abierto en este pedido, sincronizamos saldo o cerramos si ya se canceló/entregó
+      setAbonoModal((prev) => {
+        if (!prev.isOpen || prev.pedido?.id !== ligero.id) return prev;
+        if (ligero.estado === 'cancelado' || ligero.estado === 'entregado') {
+          return { isOpen: false, pedido: null };
+        }
+        return { ...prev, pedido: { ...prev.pedido, ...ligero } };
+      });
+
+      // Si el modal de ticket está abierto en este pedido, lo actualizamos
+      setTicketModal((prev) =>
+        prev.isOpen && prev.pedido?.id === ligero.id
+          ? { ...prev, pedido: { ...prev.pedido, ...ligero } }
+          : prev
+      );
+
+      // Si el modal de confirmación está abierto y otro dispositivo ya entregó/canceló el pedido, lo cerramos
+      setConfirmModal((prev) => {
+        if (!prev.isOpen || prev.pedido?.id !== ligero.id) return prev;
+        if (ligero.estado === 'cancelado' || ligero.estado === 'entregado') {
+          return { isOpen: false, tipo: '', pedido: null };
+        }
+        return { ...prev, pedido: { ...prev.pedido, ...ligero } };
+      });
+    };
+
+    const handleReconnect = () => {
+      loadPedidos(false);
+    };
+
+    socket.on('pasteleria:updated', handlePasteleriaUpdated);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('pasteleria:updated', handlePasteleriaUpdated);
+      socket.off('connect', handleReconnect);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadPedidos = async (isInitialLoad = true) => {
+    if (isInitialLoad) setLoading(true);
+    try {
+      const data = await fetchPedidosPasteleria();
+      if (Array.isArray(data)) {
+        setPedidos(data);
+      }
+    } finally {
+      if (isInitialLoad) setLoading(false);
+    }
   };
 
   const calcularFinanzas = (pedido) => {
@@ -149,13 +257,15 @@ export const usePedidosController = () => {
         });
         pedidoActualizado = await actualizarEstadoPedidoReal(pedido.id, 'cancelado');
         if (pedidoActualizado) {
-          pedidoActualizado.motivoCancelacion = motivoPersonalizado;
+          pedidoActualizado = { ...pedidoActualizado, motivoCancelacion: motivoPersonalizado };
         }
       } else {
         pedidoActualizado = await actualizarEstadoPedidoReal(pedido.id, nuevoEstado);
       }
       
-      setPedidos(pedidos.map(p => p.id === pedido.id ? pedidoActualizado : p));
+      if (pedidoActualizado?.id) {
+        upsertPedidoInState(pedidoActualizado);
+      }
       cerrarConfirmacion();
 
       if (tipo === 'entregar') toast.success('Pedido entregado con éxito');
@@ -172,7 +282,7 @@ export const usePedidosController = () => {
     setDetalleModal({ isOpen: true, pedido: pedidoLigero }); 
     const pedidoCompleto = await fetchPedidoByIdReal(pedidoLigero.id);
     if (pedidoCompleto) {
-      setDetalleModal(prev => ({ isOpen: prev.isOpen, pedido: pedidoCompleto }));
+      setDetalleModal(prev => (prev.isOpen && prev.pedido?.id === pedidoLigero.id ? { isOpen: true, pedido: pedidoCompleto } : prev));
     }
   };
 
@@ -230,9 +340,7 @@ export const usePedidosController = () => {
         pedidoResult = await editarPedidoReal(pedidoAEditar.id, pedidoAEnviar);
         const dataActualizada = pedidoResult.data || pedidoResult;
         
-        const { imagenesReferencia, ...dataActualizadaLigera } = dataActualizada;
-        
-        setPedidos(pedidos.map(p => p.id === pedidoAEditar.id ? dataActualizadaLigera : p));
+        upsertPedidoInState(dataActualizada);
         
         const finanzasEditado = calcularFinanzas(dataActualizada);
         if (finanzasEditado.estaLiquidado) {
@@ -246,9 +354,7 @@ export const usePedidosController = () => {
         pedidoResult = await crearPedidoReal(pedidoAEnviar);
         const dataGuardada = pedidoResult.data || pedidoResult;
         
-        const { imagenesReferencia, ...dataGuardadaLigera } = dataGuardada;
-        
-        setPedidos([dataGuardadaLigera, ...pedidos]);
+        upsertPedidoInState(dataGuardada);
         
         const finanzasCreado = calcularFinanzas(dataGuardada);
         if (finanzasCreado.estaLiquidado) {
@@ -283,16 +389,16 @@ export const usePedidosController = () => {
 
     setIsSubmitting(true);
     try {
-      await registrarAbonoReal(pedidoId, monto, metodoPago); 
+      const response = await registrarAbonoReal(pedidoId, monto, metodoPago); 
+      const pedidoServidor = response?.data?.id ? response.data : (response?.id ? response : null);
 
       const pedidoActual = pedidos.find(p => p.id === pedidoId);
-      
-      const pedidoActualizado = {
+      const pedidoActualizado = pedidoServidor || {
          ...pedidoActual,
-         abonos: [...(pedidoActual.abonos || []), { id: Date.now().toString(), fecha: new Date().toISOString(), monto: monto, metodo: metodoPago }]
+         abonos: [...(pedidoActual?.abonos || []), { id: Date.now().toString(), fecha: new Date().toISOString(), monto: monto, metodo: metodoPago }]
       };
 
-      setPedidos(pedidos.map(p => p.id === pedidoId ? pedidoActualizado : p));
+      upsertPedidoInState(pedidoActualizado);
       setAbonoModal({ isOpen: false, pedido: null });
       
       if (detalleModal.isOpen && detalleModal.pedido?.id === pedidoId) {
