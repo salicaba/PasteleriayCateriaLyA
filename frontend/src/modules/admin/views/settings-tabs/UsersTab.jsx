@@ -126,19 +126,17 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     fetchUsers(true);
   }, []);
 
-  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Alta, Edición, Suspensión y Restauración)
   useEffect(() => {
     const handleUsersUpdated = (payload) => {
       if (payload?.user?.id) {
         setSystemUsers((prev) => {
           const exists = prev.some((u) => u.id === payload.user.id);
-          if (payload.action === 'created') {
-            return exists
-              ? prev.map((u) => (u.id === payload.user.id ? { ...u, ...payload.user } : u))
-              : [...prev, payload.user];
-          }
           if (exists) {
             return prev.map((u) => (u.id === payload.user.id ? { ...u, ...payload.user } : u));
+          }
+          if (payload.user.fullName || payload.user.username) {
+            return [...prev, payload.user];
           }
           return prev;
         });
@@ -181,7 +179,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
   const fetchUsers = async (isInitialLoad = false) => {
     if (isInitialLoad) setFetching(true);
     try {
-      const res = await client.get('/users');
+      // 🔥 Cache-busting para evitar respuestas viejas del navegador/PWA al restaurar o actualizar
+      const res = await client.get('/users', { params: { _t: Date.now() } });
       if (Array.isArray(res.data)) {
         setSystemUsers(res.data);
       }
@@ -249,9 +248,15 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     setActionLoadingId(id);
     try {
       const nextStatus = !currentStatus;
-      await client.put(`/users/${id}`, { isActive: nextStatus });
+      const response = await client.put(`/users/${id}`, { isActive: nextStatus });
+      const updatedUser = response.data?.user;
+
       showNotification('success', nextStatus ? "Acceso al POS activado" : "Acceso revocado correctamente");
-      setSystemUsers(prev => prev.map(u => u.id === id ? { ...u, isActive: nextStatus } : u));
+      setSystemUsers((prev) =>
+        prev.map((u) =>
+          u.id === id ? { ...u, ...(updatedUser || {}), isActive: nextStatus } : u
+        )
+      );
     } catch (e) {
       showNotification('error', "No se pudo cambiar el estado de la credencial");
     } finally {
@@ -283,12 +288,12 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
 
   // 🔥 Ordenados por jerarquía de rol: primero Administradores, luego Empleados
   const activeUsers = useMemo(
-    () => sortUsersByRole(systemUsers.filter(u => u.isActive), currentUser?.id),
+    () => sortUsersByRole(systemUsers.filter(u => Boolean(u.isActive)), currentUser?.id),
     [systemUsers, currentUser?.id]
   );
 
   const inactiveUsers = useMemo(
-    () => sortUsersByRole(systemUsers.filter(u => !u.isActive), currentUser?.id),
+    () => sortUsersByRole(systemUsers.filter(u => !Boolean(u.isActive)), currentUser?.id),
     [systemUsers, currentUser?.id]
   );
 
@@ -622,140 +627,136 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               )}
             </div>
             
-            {/* BLOQUE INFERIOR: TARJETAS DE USUARIOS (Única zona con scroll en modo Fijo, flujo normal en modo Libre) */}
+            {/* BLOQUE INFERIOR: TARJETAS DE USUARIOS (Sin popLayout para evitar congelamientos al restaurar) */}
             <div className={globalScroll ? '' : 'flex-1 min-h-0 overflow-y-auto custom-scrollbar px-1 pt-1 pb-4 pr-2'}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative">
-                <AnimatePresence mode="popLayout">
-                  {activeUsers.length === 0 ? (
-                    <div className="col-span-1 sm:col-span-2 p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
-                      <p className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-bold">No hay usuarios activos. Crea uno en el formulario.</p>
-                    </div>
-                  ) : filteredActiveUsers.length === 0 ? (
-                    <motion.div
-                      key={`empty-${selectedRoleFilter}`}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={{ duration: 0.2, ease: "easeOut" }}
-                      className="col-span-1 sm:col-span-2 p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
-                    >
-                      <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
-                      <p className="text-gray-700 dark:text-gray-300 lya:text-lya-text font-black text-sm">
-                        Sin usuarios activos en "{getRoleFilterLabel(selectedRoleFilter)}"
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">
-                        No hay personal registrado con este rol por el momento.
-                      </p>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => setSelectedRoleFilter('ALL')}
-                        className="mt-4 px-5 py-2 rounded-full bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+              {activeUsers.length === 0 ? (
+                <div className="p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
+                  <p className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-bold">No hay usuarios activos. Crea uno en el formulario.</p>
+                </div>
+              ) : filteredActiveUsers.length === 0 ? (
+                <motion.div
+                  key={`empty-${selectedRoleFilter}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  className="p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
+                >
+                  <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
+                  <p className="text-gray-700 dark:text-gray-300 lya:text-lya-text font-black text-sm">
+                    Sin usuarios activos en "{getRoleFilterLabel(selectedRoleFilter)}"
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">
+                    No hay personal registrado con este rol por el momento.
+                  </p>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setSelectedRoleFilter('ALL')}
+                    className="mt-4 px-5 py-2 rounded-full bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+                  >
+                    Ver todo el personal
+                  </motion.button>
+                </motion.div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative">
+                  {filteredActiveUsers.map((usr) => {
+                    // 🔥 FIX: Identificador Inteligente de Sesión Propia
+                    const isMe = currentUser?.id === usr.id;
+
+                    return (
+                      <motion.div 
+                        key={usr.id}
+                        layout="position"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.2, ease: "easeOut" }}
+                        className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-all flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
                       >
-                        Ver todo el personal
-                      </motion.button>
-                    </motion.div>
-                  ) : (
-                    filteredActiveUsers.map((usr) => {
-                      // 🔥 FIX: Identificador Inteligente de Sesión Propia
-                      const isMe = currentUser?.id === usr.id;
-
-                      return (
-                        <motion.div 
-                          key={usr.id}
-                          layout="position" // 🔥 FIX: Listado suave de tarjetas
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, scale: 0.95 }}
-                          transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al spring
-                          className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-all flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
-                        >
-                          <div className="flex items-start justify-between mb-5">
-                            
-                            <div className="flex items-center gap-3.5 pr-2 flex-1 min-w-0">
-                              <div className={`w-12 h-12 rounded-[1.2rem] flex items-center justify-center text-sm font-black text-white shadow-sm shrink-0 ${
-                                usr.role === 'Administrador' 
-                                  ? 'bg-purple-600 dark:bg-purple-500'
-                                  : 'bg-blue-600 lya:bg-lya-primary'
-                              }`}>
-                                {getInitials(usr.fullName)}
-                              </div>
-                              <div className="flex flex-col min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <h4 className="text-sm font-bold text-gray-900 dark:text-white lya:text-lya-text leading-tight truncate">
-                                    {usr.fullName}
-                                  </h4>
-                                  {/* 🔥 ETIQUETA DORADA PARA EL USUARIO ACTUAL */}
-                                  {isMe && (
-                                    <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
-                                      (Tú)
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-[11px] text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-medium mt-0.5 truncate">
-                                  @{usr.username}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1.5 shrink-0 ml-2">
-                              {/* 🔥 BLOQUEO DE BOTONES PARA EL USUARIO ACTUAL */}
-                              <motion.button 
-                                whileTap={!isMe ? { scale: 0.9 } : {}}
-                                onClick={() => !isMe && editUser(usr)} 
-                                disabled={actionLoadingId === usr.id || isMe}
-                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
-                                  isMe 
-                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                    : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 lya:text-lya-primary disabled:opacity-50'
-                                }`} 
-                                title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
-                              >
-                                <Edit2 size={16} />
-                              </motion.button>
-                              <motion.button 
-                                whileTap={!isMe ? { scale: 0.9 } : {}}
-                                onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)} 
-                                disabled={actionLoadingId === usr.id || isMe}
-                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
-                                  isMe 
-                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                    : 'bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-600 disabled:opacity-50'
-                                }`} 
-                                title={isMe ? "Por seguridad, no puedes suspender tu propia cuenta" : "Desactivar Acceso"}
-                              >
-                                {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin text-gray-500" /> : <UserX size={16} />}
-                              </motion.button>
-                            </div>
-                          </div>
-
-                          {usr.email && (
-                            <div className="mb-4 text-[11px] font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/70 flex items-center gap-2 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-xl px-3 py-2 border border-gray-100 dark:border-gray-700 lya:border-lya-border/20">
-                              <Mail size={14} className="shrink-0" /> <span className="truncate">{usr.email}</span>
-                            </div>
-                          )}
-
-                          <div className="pt-4 border-t border-gray-100 dark:border-gray-700/80 lya:border-lya-border/20 flex items-center justify-between">
-                            <span className={`text-[10px] font-black uppercase px-3 py-1.5 rounded-xl border ${
+                        <div className="flex items-start justify-between mb-5">
+                          
+                          <div className="flex items-center gap-3.5 pr-2 flex-1 min-w-0">
+                            <div className={`w-12 h-12 rounded-[1.2rem] flex items-center justify-center text-sm font-black text-white shadow-sm shrink-0 ${
                               usr.role === 'Administrador' 
-                                ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800/50' 
-                                : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800/50 lya:bg-lya-primary/10 lya:text-lya-primary lya:border-lya-primary/30'
+                                ? 'bg-purple-600 dark:bg-purple-500'
+                                : 'bg-blue-600 lya:bg-lya-primary'
                             }`}>
-                              {usr.role}
-                            </span>
-                            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-900/20 lya:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-500/20 px-3 py-1.5 rounded-xl">
-                              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                              <span className="text-[10px] font-black tracking-wide text-emerald-600 dark:text-emerald-400">
-                                ACTIVO
+                              {getInitials(usr.fullName)}
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-sm font-bold text-gray-900 dark:text-white lya:text-lya-text leading-tight truncate">
+                                  {usr.fullName}
+                                </h4>
+                                {/* 🔥 ETIQUETA DORADA PARA EL USUARIO ACTUAL */}
+                                {isMe && (
+                                  <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
+                                    (Tú)
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-medium mt-0.5 truncate">
+                                @{usr.username}
                               </span>
                             </div>
                           </div>
-                        </motion.div>
-                      );
-                    })
-                  )}
-                </AnimatePresence>
-              </div>
+
+                          <div className="flex flex-col gap-1.5 shrink-0 ml-2">
+                            {/* 🔥 BLOQUEO DE BOTONES PARA EL USUARIO ACTUAL */}
+                            <motion.button 
+                              whileTap={!isMe ? { scale: 0.9 } : {}}
+                              onClick={() => !isMe && editUser(usr)} 
+                              disabled={actionLoadingId === usr.id || isMe}
+                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
+                                isMe 
+                                  ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                  : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 lya:text-lya-primary disabled:opacity-50'
+                              }`} 
+                              title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
+                            >
+                              <Edit2 size={16} />
+                            </motion.button>
+                            <motion.button 
+                              whileTap={!isMe ? { scale: 0.9 } : {}}
+                              onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)} 
+                              disabled={actionLoadingId === usr.id || isMe}
+                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
+                                isMe 
+                                  ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                  : 'bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-600 disabled:opacity-50'
+                              }`} 
+                              title={isMe ? "Por seguridad, no puedes suspender tu propia cuenta" : "Desactivar Acceso"}
+                            >
+                              {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin text-gray-500" /> : <UserX size={16} />}
+                            </motion.button>
+                          </div>
+                        </div>
+
+                        {usr.email && (
+                          <div className="mb-4 text-[11px] font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/70 flex items-center gap-2 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-xl px-3 py-2 border border-gray-100 dark:border-gray-700 lya:border-lya-border/20">
+                            <Mail size={14} className="shrink-0" /> <span className="truncate">{usr.email}</span>
+                          </div>
+                        )}
+
+                        <div className="pt-4 border-t border-gray-100 dark:border-gray-700/80 lya:border-lya-border/20 flex items-center justify-between">
+                          <span className={`text-[10px] font-black uppercase px-3 py-1.5 rounded-xl border ${
+                            usr.role === 'Administrador' 
+                              ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800/50' 
+                              : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800/50 lya:bg-lya-primary/10 lya:text-lya-primary lya:border-lya-primary/30'
+                          }`}>
+                            {usr.role}
+                          </span>
+                          <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-900/20 lya:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-500/20 px-3 py-1.5 rounded-xl">
+                            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                            <span className="text-[10px] font-black tracking-wide text-emerald-600 dark:text-emerald-400">
+                              ACTIVO
+                            </span>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -872,76 +873,73 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4 relative">
-                      <AnimatePresence mode="popLayout">
-                        {filteredInactiveUsers.map((usr) => {
-                          const isMe = currentUser?.id === usr.id;
-                          return (
-                            <motion.div 
-                              key={usr.id}
-                              layout="position" // 🔥 FIX: Estabilidad de las tarjetas
-                              initial={{ opacity: 0, y: 15 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, scale: 0.95 }}
-                              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
-                              className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-opacity gap-4"
-                            >
-                              
-                              <div className="flex items-center gap-4 flex-1 min-w-0 pr-2">
-                                <div className="h-12 w-12 flex-shrink-0 rounded-[1.25rem] bg-gray-400 dark:bg-gray-700 flex items-center justify-center border border-gray-200 dark:border-gray-600 text-white font-black text-sm">
-                                  {getInitials(usr.fullName)}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
-                                    <h4 className="font-bold text-base text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{usr.fullName}</h4>
-                                    {isMe && (
-                                      <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
-                                        (Tú)
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-xs text-gray-500 mt-0.5 truncate">@{usr.username} • {usr.role}</p>
-                                </div>
+                      {filteredInactiveUsers.map((usr) => {
+                        const isMe = currentUser?.id === usr.id;
+                        return (
+                          <motion.div 
+                            key={usr.id}
+                            layout="position"
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.2, ease: "easeOut" }}
+                            className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-opacity gap-4"
+                          >
+                            
+                            <div className="flex items-center gap-4 flex-1 min-w-0 pr-2">
+                              <div className="h-12 w-12 flex-shrink-0 rounded-[1.25rem] bg-gray-400 dark:bg-gray-700 flex items-center justify-center border border-gray-200 dark:border-gray-600 text-white font-black text-sm">
+                                {getInitials(usr.fullName)}
                               </div>
-                              
-                              <div className="flex gap-2 shrink-0 w-full sm:w-auto justify-end border-t sm:border-t-0 border-gray-100 dark:border-gray-800 pt-3 sm:pt-0 mt-2 sm:mt-0">
-                                <motion.button 
-                                  whileTap={!isMe ? { scale: 0.95 } : {}}
-                                  onClick={() => {
-                                    if (!isMe) {
-                                      editUser(usr);
-                                      setIsTrashModalOpen(false);
-                                    }
-                                  }} 
-                                  disabled={actionLoadingId === usr.id || isMe}
-                                  className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
-                                    isMe 
-                                      ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                      : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 disabled:opacity-50'
-                                  }`} 
-                                  title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
-                                >
-                                  <Edit2 size={16} />
-                                </motion.button>
-                                <motion.button 
-                                  whileTap={!isMe ? { scale: 0.95 } : {}}
-                                  onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)}
-                                  disabled={actionLoadingId === usr.id || isMe}
-                                  className={`flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all ${
-                                    isMe 
-                                      ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                      : 'bg-emerald-50 text-emerald-600 md:hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 dark:md:hover:bg-emerald-900/40 disabled:opacity-50'
-                                  }`}
-                                >
-                                  {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
-                                  <span>
-                                    {actionLoadingId === usr.id ? 'Restaurando...' : 'Restaurar'}
-                                  </span>
-                                </motion.button>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <h4 className="font-bold text-base text-gray-800 dark:text-gray-200 lya:text-lya-text truncate">{usr.fullName}</h4>
+                                  {isMe && (
+                                    <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
+                                      (Tú)
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-gray-500 mt-0.5 truncate">@{usr.username} • {usr.role}</p>
                               </div>
-                            </motion.div>
-                          );
-                        })}
-                      </AnimatePresence>
+                            </div>
+                            
+                            <div className="flex gap-2 shrink-0 w-full sm:w-auto justify-end border-t sm:border-t-0 border-gray-100 dark:border-gray-800 pt-3 sm:pt-0 mt-2 sm:mt-0">
+                              <motion.button 
+                                whileTap={!isMe ? { scale: 0.95 } : {}}
+                                onClick={() => {
+                                  if (!isMe) {
+                                    editUser(usr);
+                                    setIsTrashModalOpen(false);
+                                  }
+                                }} 
+                                disabled={actionLoadingId === usr.id || isMe}
+                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
+                                  isMe 
+                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                    : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 disabled:opacity-50'
+                                }`} 
+                                title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
+                              >
+                                <Edit2 size={16} />
+                              </motion.button>
+                              <motion.button 
+                                whileTap={!isMe ? { scale: 0.95 } : {}}
+                                onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)}
+                                disabled={actionLoadingId === usr.id || isMe}
+                                className={`flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all ${
+                                  isMe 
+                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                    : 'bg-emerald-50 text-emerald-600 md:hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 dark:md:hover:bg-emerald-900/40 disabled:opacity-50'
+                                }`}
+                              >
+                                {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
+                                <span>
+                                  {actionLoadingId === usr.id ? 'Restaurando...' : 'Restaurar'}
+                                </span>
+                              </motion.button>
+                            </div>
+                          </motion.div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
