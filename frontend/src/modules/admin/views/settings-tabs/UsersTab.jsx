@@ -8,6 +8,28 @@ import {
 } from 'lucide-react';
 import client from '../../../../api/client';
 
+// 🔥 Jerarquía de roles (menor número = aparece primero)
+const ROLE_PRIORITY = {
+  Administrador: 1,
+  Empleado: 2,
+};
+
+const sortUsersByRole = (users, currentUserId) => {
+  return [...users].sort((a, b) => {
+    const priorityA = ROLE_PRIORITY[a?.role] ?? 99;
+    const priorityB = ROLE_PRIORITY[b?.role] ?? 99;
+    if (priorityA !== priorityB) return priorityA - priorityB;
+
+    // Mantener la sesión propia ("Tú") primero dentro de su mismo rol
+    if (currentUserId) {
+      if (a.id === currentUserId) return -1;
+      if (b.id === currentUserId) return 1;
+    }
+
+    return 0;
+  });
+};
+
 const ROLE_FILTERS = [
   {
     id: 'ALL',
@@ -218,8 +240,16 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     setMobileView('list');
   };
 
-  const activeUsers = useMemo(() => systemUsers.filter(u => u.isActive), [systemUsers]);
-  const inactiveUsers = useMemo(() => systemUsers.filter(u => !u.isActive), [systemUsers]);
+  // 🔥 Ordenados por jerarquía de rol: primero Administradores, luego Empleados
+  const activeUsers = useMemo(
+    () => sortUsersByRole(systemUsers.filter(u => u.isActive), currentUser?.id),
+    [systemUsers, currentUser?.id]
+  );
+
+  const inactiveUsers = useMemo(
+    () => sortUsersByRole(systemUsers.filter(u => !u.isActive), currentUser?.id),
+    [systemUsers, currentUser?.id]
+  );
 
   // 🔥 Conteo y listado filtrado por rol (Personal Activo)
   const roleCounts = useMemo(() => {
