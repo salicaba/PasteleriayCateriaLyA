@@ -312,9 +312,10 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
       initial={{ opacity: 0, y: 10 }} 
       animate={{ opacity: 1, y: 0 }} 
       transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Transición inicial sin resorte
-      className={`flex flex-col w-full transition-all duration-300 ${globalScroll ? 'space-y-6' : 'h-full flex-1 overflow-hidden'}`}
+      className={`flex flex-col w-full transition-all duration-300 ${globalScroll ? 'space-y-6 pb-4' : 'h-full flex-1 overflow-hidden'}`}
     >
-      <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-start gap-4 ${globalScroll ? '' : 'mb-6 z-10'}`}>
+      {/* ENCABEZADO PRINCIPAL (Fijo en modo Fijo, libre con la página en modo Libre) */}
+      <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-start gap-4 ${globalScroll ? '' : 'mb-5 sm:mb-6 z-10'}`}>
         <div className="bg-blue-600 lya:bg-lya-primary p-4 rounded-[1.5rem] text-white shadow-lg shrink-0">
           <Users size={32} />
         </div>
@@ -328,7 +329,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         </div>
       </div>
 
-      <div className="lg:hidden flex bg-gray-200/50 dark:bg-gray-800 lya:bg-lya-surface p-1 rounded-2xl shrink-0 mb-4 mx-1">
+      {/* SELECTOR DE VISTA MÓVIL */}
+      <div className={`lg:hidden flex bg-gray-200/50 dark:bg-gray-800 lya:bg-lya-surface p-1 rounded-2xl shrink-0 mx-1 ${globalScroll ? '' : 'mb-4'}`}>
         <motion.button 
           whileTap={{ scale: 0.95 }}
           onClick={() => setMobileView('list')}
@@ -353,14 +355,14 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
         </motion.button>
       </div>
 
-      {/* 🔥 CONTENEDOR PRINCIPAL CON SCROLL INDEPENDIENTE EN ESCRITORIO */}
-      <div className={`flex-1 w-full relative flex flex-col ${globalScroll ? 'space-y-6' : 'min-h-0 overflow-y-auto lg:overflow-hidden custom-scrollbar pr-1 sm:pr-2 lg:pr-0 pb-4 lg:pb-0'}`}>
-        <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 ${globalScroll ? 'items-start' : 'lg:h-full lg:min-h-0 lg:grid-rows-[minmax(0,1fr)] lg:px-0.5 lg:pb-2'}`}>
+      {/* 🔥 CONTENEDOR PRINCIPAL: Fijo = áreas bloqueadas con scroll interno | Libre = flujo completo con la página */}
+      <div className={`flex-1 w-full relative flex flex-col ${globalScroll ? 'space-y-6' : 'min-h-0 overflow-hidden'}`}>
+        <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 ${globalScroll ? 'items-start' : 'h-full min-h-0 grid-rows-[minmax(0,1fr)] px-0.5 pb-2'}`}>
           
-          {/* 🔥 COLUMNA IZQUIERDA: FORMULARIO CON SCROLL INTERNO INDEPENDIENTE Y BOTONES SIEMPRE VISIBLES */}
-          <div className={`${mobileView === 'form' ? 'flex' : 'hidden'} lg:flex flex-col bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 overflow-hidden ${globalScroll ? 'h-fit lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]' : 'h-fit lg:self-start lg:max-h-full lg:min-h-0'}`}>
+          {/* 🔥 COLUMNA IZQUIERDA: FORMULARIO (Scroll interno en Fijo | Flujo libre sin cortes en Libre) */}
+          <div className={`${mobileView === 'form' ? 'flex' : 'hidden'} lg:flex flex-col bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${globalScroll ? 'h-fit' : 'h-fit self-start max-h-full min-h-0 overflow-hidden'}`}>
             
-            {/* Encabezado fijo de la tarjeta */}
+            {/* Encabezado de la tarjeta */}
             <div className="px-7 pt-7 pb-4 sm:px-8 sm:pt-8 shrink-0">
               <h3 className="font-bold text-gray-800 dark:text-white lya:text-lya-text text-xl flex items-center gap-3 border-b border-gray-50 dark:border-gray-700 lya:border-lya-border/20 pb-4">
                 <Shield size={24} className="text-blue-500 lya:text-lya-primary" />
@@ -368,8 +370,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               </h3>
             </div>
             
-            {/* Campos desplazables independientemente */}
-            <div className="px-7 py-2 sm:px-8 space-y-5 flex-1 min-h-0 lg:overflow-y-auto custom-scrollbar">
+            {/* Campos del formulario */}
+            <div className={`px-7 py-2 sm:px-8 space-y-5 ${globalScroll ? '' : 'flex-1 min-h-0 overflow-y-auto custom-scrollbar'}`}>
               <div>
                 <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-1.5 flex items-center gap-1">
                   Nombre (Identificar) <Info size={12} title="Este nombre se imprime en el ticket" className="cursor-help" />
@@ -483,8 +485,8 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               </div>
             </div>
 
-            {/* Botones fijos al pie de la tarjeta */}
-            <div className="px-7 pt-4 pb-7 sm:px-8 sm:pb-8 border-t border-gray-50 dark:border-gray-700/80 lya:border-lya-border/20 flex gap-3 shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface">
+            {/* Botones de acción al pie de la tarjeta */}
+            <div className="px-7 pt-4 pb-7 sm:px-8 sm:pb-8 border-t border-gray-50 dark:border-gray-700/80 lya:border-lya-border/20 flex gap-3 shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-b-[2.5rem]">
               <motion.button 
                 whileTap={{ scale: 0.95 }}
                 onClick={resetUserForm} 
@@ -503,210 +505,216 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
             </div>
           </div>
 
-          {/* 🔥 COLUMNA DERECHA: LISTA DE USUARIOS CON SCROLL PROPIO INDEPENDIENTE */}
-          <div className={`${mobileView === 'list' ? 'block' : 'hidden'} lg:block lg:col-span-2 space-y-4 ${globalScroll ? '' : 'lg:h-full lg:min-h-0 lg:overflow-y-auto custom-scrollbar lg:pl-1 lg:pr-2.5 lg:pt-1 lg:pb-4'}`}>
+          {/* 🔥 COLUMNA DERECHA: TARJETAS + FILTROS FIJOS (en Fijo) Y SOLO LA LISTA HACE SCROLL */}
+          <div className={`${mobileView === 'list' ? 'flex' : 'hidden'} lg:flex flex-col lg:col-span-2 ${globalScroll ? 'space-y-4' : 'h-full min-h-0 overflow-hidden'}`}>
             
-            <div className="grid grid-cols-2 gap-4 mb-2">
-               <StatCard 
-                title="Usuarios Activos" 
-                value={activeUsers.length} 
-                icon={UserCheck} 
-                borderClass="border-emerald-500 lya:border-emerald-400" 
-                iconColors={{ bg: "bg-emerald-500 lya:bg-emerald-500", text: "text-emerald-500 lya:text-emerald-500" }} 
-              />
-              <StatCard 
-                title="Suspendidos (Ocultos)" 
-                value={inactiveUsers.length} 
-                icon={UserX} 
-                borderClass="border-red-500 lya:border-red-400" 
-                iconColors={{ bg: "bg-red-500 lya:bg-red-500", text: "text-red-500 lya:text-red-500" }} 
-                onClick={() => {
-                  setTrashRoleFilter('ALL');
-                  setIsTrashModalOpen(true);
-                }}
-                isActive={isTrashModalOpen}
-              />
-            </div>
-
-            <div className="flex items-center justify-between bg-white dark:bg-gray-800 lya:bg-lya-surface px-6 py-4 rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 shadow-sm mt-4">
-              <h4 className="text-xs font-black uppercase text-gray-700 dark:text-gray-300 lya:text-lya-text tracking-widest flex items-center gap-2">
-                <Users size={16} className="text-blue-500 lya:text-lya-primary"/> Personal Activo
-              </h4>
-              <p className="text-[11px] text-gray-400 italic hidden sm:block">Solo usuarios con acceso</p>
-            </div>
-
-            {/* 🔥 BARRA DE FILTROS POR ROL (Estilo píldoras de Promociones / Menú) */}
-            {activeUsers.length > 0 && (
-              <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-1.5 px-0.5">
-                {ROLE_FILTERS.map((filter) => {
-                  const Icon = filter.icon;
-                  const isSelected = selectedRoleFilter === filter.id;
-                  const count = roleCounts[filter.id] || 0;
-
-                  return (
-                    <motion.button
-                      key={filter.id}
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => setSelectedRoleFilter(filter.id)}
-                      className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
-                        isSelected
-                          ? filter.activeClass
-                          : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
-                      }`}
-                    >
-                      <Icon
-                        size={16}
-                        strokeWidth={isSelected ? 2.5 : 2}
-                        className={isSelected ? filter.activeIconClass : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0'}
-                      />
-                      <span>{filter.label}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
-                          isSelected
-                            ? filter.activeBadgeClass
-                            : 'bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </motion.button>
-                  );
-                })}
+            {/* BLOQUE SUPERIOR: Tarjetas de Conteo + Personal Activo + Filtros por Rol (Fijo en modo Fijo, libre en modo Libre) */}
+            <div className={globalScroll ? 'space-y-4' : 'shrink-0 space-y-3 sm:space-y-4 px-1 pt-1 pb-3 z-10'}>
+              <div className="grid grid-cols-2 gap-4">
+                <StatCard 
+                  title="Usuarios Activos" 
+                  value={activeUsers.length} 
+                  icon={UserCheck} 
+                  borderClass="border-emerald-500 lya:border-emerald-400" 
+                  iconColors={{ bg: "bg-emerald-500 lya:bg-emerald-500", text: "text-emerald-500 lya:text-emerald-500" }} 
+                />
+                <StatCard 
+                  title="Suspendidos (Ocultos)" 
+                  value={inactiveUsers.length} 
+                  icon={UserX} 
+                  borderClass="border-red-500 lya:border-red-400" 
+                  iconColors={{ bg: "bg-red-500 lya:bg-red-500", text: "text-red-500 lya:text-red-500" }} 
+                  onClick={() => {
+                    setTrashRoleFilter('ALL');
+                    setIsTrashModalOpen(true);
+                  }}
+                  isActive={isTrashModalOpen}
+                />
               </div>
-            )}
-            
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <AnimatePresence mode="popLayout">
-                {activeUsers.length === 0 ? (
-                  <div className="col-span-1 sm:col-span-2 p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
-                    <p className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-bold">No hay usuarios activos. Crea uno en el formulario.</p>
-                  </div>
-                ) : filteredActiveUsers.length === 0 ? (
-                  <motion.div
-                    key={`empty-${selectedRoleFilter}`}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    transition={{ duration: 0.2, ease: "easeOut" }}
-                    className="col-span-1 sm:col-span-2 p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
-                  >
-                    <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
-                    <p className="text-gray-700 dark:text-gray-300 lya:text-lya-text font-black text-sm">
-                      Sin usuarios activos en "{getRoleFilterLabel(selectedRoleFilter)}"
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">
-                      No hay personal registrado con este rol por el momento.
-                    </p>
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => setSelectedRoleFilter('ALL')}
-                      className="mt-4 px-5 py-2 rounded-full bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
-                    >
-                      Ver todo el personal
-                    </motion.button>
-                  </motion.div>
-                ) : (
-                  filteredActiveUsers.map((usr) => {
-                    // 🔥 FIX: Identificador Inteligente de Sesión Propia
-                    const isMe = currentUser?.id === usr.id;
+
+              <div className="flex items-center justify-between bg-white dark:bg-gray-800 lya:bg-lya-surface px-6 py-4 rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 shadow-sm">
+                <h4 className="text-xs font-black uppercase text-gray-700 dark:text-gray-300 lya:text-lya-text tracking-widest flex items-center gap-2">
+                  <Users size={16} className="text-blue-500 lya:text-lya-primary"/> Personal Activo
+                </h4>
+                <p className="text-[11px] text-gray-400 italic hidden sm:block">Solo usuarios con acceso</p>
+              </div>
+
+              {/* 🔥 BARRA DE FILTROS POR ROL (Estilo píldoras de Promociones / Menú) */}
+              {activeUsers.length > 0 && (
+                <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-1 px-0.5">
+                  {ROLE_FILTERS.map((filter) => {
+                    const Icon = filter.icon;
+                    const isSelected = selectedRoleFilter === filter.id;
+                    const count = roleCounts[filter.id] || 0;
 
                     return (
-                      <motion.div 
-                        key={usr.id}
-                        layout="position" // 🔥 FIX: Listado suave de tarjetas
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al spring
-                        className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-all flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
+                      <motion.button
+                        key={filter.id}
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => setSelectedRoleFilter(filter.id)}
+                        className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
+                          isSelected
+                            ? filter.activeClass
+                            : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
+                        }`}
                       >
-                        <div className="flex items-start justify-between mb-5">
-                          
-                          <div className="flex items-center gap-3.5 pr-2 flex-1 min-w-0">
-                            <div className={`w-12 h-12 rounded-[1.2rem] flex items-center justify-center text-sm font-black text-white shadow-sm shrink-0 ${
-                              usr.role === 'Administrador' 
-                                ? 'bg-purple-600 dark:bg-purple-500'
-                                : 'bg-blue-600 lya:bg-lya-primary'
-                            }`}>
-                              {getInitials(usr.fullName)}
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-sm font-bold text-gray-900 dark:text-white lya:text-lya-text leading-tight truncate">
-                                  {usr.fullName}
-                                </h4>
-                                {/* 🔥 ETIQUETA DORADA PARA EL USUARIO ACTUAL */}
-                                {isMe && (
-                                  <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
-                                    (Tú)
-                                  </span>
-                                )}
+                        <Icon
+                          size={16}
+                          strokeWidth={isSelected ? 2.5 : 2}
+                          className={isSelected ? filter.activeIconClass : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0'}
+                        />
+                        <span>{filter.label}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                            isSelected
+                              ? filter.activeBadgeClass
+                              : 'bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            
+            {/* BLOQUE INFERIOR: TARJETAS DE USUARIOS (Única zona con scroll en modo Fijo, flujo normal en modo Libre) */}
+            <div className={globalScroll ? '' : 'flex-1 min-h-0 overflow-y-auto custom-scrollbar px-1 pt-1 pb-4 pr-2'}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative">
+                <AnimatePresence mode="popLayout">
+                  {activeUsers.length === 0 ? (
+                    <div className="col-span-1 sm:col-span-2 p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
+                      <p className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-bold">No hay usuarios activos. Crea uno en el formulario.</p>
+                    </div>
+                  ) : filteredActiveUsers.length === 0 ? (
+                    <motion.div
+                      key={`empty-${selectedRoleFilter}`}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.2, ease: "easeOut" }}
+                      className="col-span-1 sm:col-span-2 p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
+                    >
+                      <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
+                      <p className="text-gray-700 dark:text-gray-300 lya:text-lya-text font-black text-sm">
+                        Sin usuarios activos en "{getRoleFilterLabel(selectedRoleFilter)}"
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">
+                        No hay personal registrado con este rol por el momento.
+                      </p>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => setSelectedRoleFilter('ALL')}
+                        className="mt-4 px-5 py-2 rounded-full bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+                      >
+                        Ver todo el personal
+                      </motion.button>
+                    </motion.div>
+                  ) : (
+                    filteredActiveUsers.map((usr) => {
+                      // 🔥 FIX: Identificador Inteligente de Sesión Propia
+                      const isMe = currentUser?.id === usr.id;
+
+                      return (
+                        <motion.div 
+                          key={usr.id}
+                          layout="position" // 🔥 FIX: Listado suave de tarjetas
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.95 }}
+                          transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al spring
+                          className={`p-6 rounded-[2rem] border bg-white dark:bg-gray-800 lya:bg-lya-surface shadow-sm relative transition-all flex flex-col justify-between md:hover:shadow-md border-gray-100 dark:border-gray-700 lya:border-lya-border/40 ${isMe ? 'ring-2 ring-blue-500/50 lya:ring-lya-primary/50' : 'md:hover:border-blue-200 lya:md:hover:border-lya-primary/30'}`}
+                        >
+                          <div className="flex items-start justify-between mb-5">
+                            
+                            <div className="flex items-center gap-3.5 pr-2 flex-1 min-w-0">
+                              <div className={`w-12 h-12 rounded-[1.2rem] flex items-center justify-center text-sm font-black text-white shadow-sm shrink-0 ${
+                                usr.role === 'Administrador' 
+                                  ? 'bg-purple-600 dark:bg-purple-500'
+                                  : 'bg-blue-600 lya:bg-lya-primary'
+                              }`}>
+                                {getInitials(usr.fullName)}
                               </div>
-                              <span className="text-[11px] text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-medium mt-0.5 truncate">
-                                @{usr.username}
+                              <div className="flex flex-col min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <h4 className="text-sm font-bold text-gray-900 dark:text-white lya:text-lya-text leading-tight truncate">
+                                    {usr.fullName}
+                                  </h4>
+                                  {/* 🔥 ETIQUETA DORADA PARA EL USUARIO ACTUAL */}
+                                  {isMe && (
+                                    <span className="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400 lya:bg-lya-primary/20 lya:text-lya-primary px-1.5 py-0.5 rounded text-[9px] uppercase font-black tracking-wider shrink-0">
+                                      (Tú)
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-medium mt-0.5 truncate">
+                                  @{usr.username}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col gap-1.5 shrink-0 ml-2">
+                              {/* 🔥 BLOQUEO DE BOTONES PARA EL USUARIO ACTUAL */}
+                              <motion.button 
+                                whileTap={!isMe ? { scale: 0.9 } : {}}
+                                onClick={() => !isMe && editUser(usr)} 
+                                disabled={actionLoadingId === usr.id || isMe}
+                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
+                                  isMe 
+                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                    : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 lya:text-lya-primary disabled:opacity-50'
+                                }`} 
+                                title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
+                              >
+                                <Edit2 size={16} />
+                              </motion.button>
+                              <motion.button 
+                                whileTap={!isMe ? { scale: 0.9 } : {}}
+                                onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)} 
+                                disabled={actionLoadingId === usr.id || isMe}
+                                className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
+                                  isMe 
+                                    ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
+                                    : 'bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-600 disabled:opacity-50'
+                                }`} 
+                                title={isMe ? "Por seguridad, no puedes suspender tu propia cuenta" : "Desactivar Acceso"}
+                              >
+                                {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin text-gray-500" /> : <UserX size={16} />}
+                              </motion.button>
+                            </div>
+                          </div>
+
+                          {usr.email && (
+                            <div className="mb-4 text-[11px] font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/70 flex items-center gap-2 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-xl px-3 py-2 border border-gray-100 dark:border-gray-700 lya:border-lya-border/20">
+                              <Mail size={14} className="shrink-0" /> <span className="truncate">{usr.email}</span>
+                            </div>
+                          )}
+
+                          <div className="pt-4 border-t border-gray-100 dark:border-gray-700/80 lya:border-lya-border/20 flex items-center justify-between">
+                            <span className={`text-[10px] font-black uppercase px-3 py-1.5 rounded-xl border ${
+                              usr.role === 'Administrador' 
+                                ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800/50' 
+                                : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800/50 lya:bg-lya-primary/10 lya:text-lya-primary lya:border-lya-primary/30'
+                            }`}>
+                              {usr.role}
+                            </span>
+                            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-900/20 lya:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-500/20 px-3 py-1.5 rounded-xl">
+                              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                              <span className="text-[10px] font-black tracking-wide text-emerald-600 dark:text-emerald-400">
+                                ACTIVO
                               </span>
                             </div>
                           </div>
-
-                          <div className="flex flex-col gap-1.5 shrink-0 ml-2">
-                            {/* 🔥 BLOQUEO DE BOTONES PARA EL USUARIO ACTUAL */}
-                            <motion.button 
-                              whileTap={!isMe ? { scale: 0.9 } : {}}
-                              onClick={() => !isMe && editUser(usr)} 
-                              disabled={actionLoadingId === usr.id || isMe}
-                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 ${
-                                isMe 
-                                  ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                  : 'bg-gray-50 md:hover:bg-blue-50 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg text-blue-500 lya:text-lya-primary disabled:opacity-50'
-                              }`} 
-                              title={isMe ? "No puedes editar tu propio perfil aquí" : "Editar usuario"}
-                            >
-                              <Edit2 size={16} />
-                            </motion.button>
-                            <motion.button 
-                              whileTap={!isMe ? { scale: 0.9 } : {}}
-                              onClick={() => !isMe && toggleUserStatus(usr.id, usr.isActive)} 
-                              disabled={actionLoadingId === usr.id || isMe}
-                              className={`p-2.5 rounded-xl transition-all border border-gray-100 dark:border-gray-600 lya:border-lya-border/40 flex items-center justify-center ${
-                                isMe 
-                                  ? 'bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-300 dark:text-gray-600 lya:text-lya-text/20 cursor-not-allowed' 
-                                  : 'bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-red-500 md:hover:bg-red-50 dark:md:hover:bg-gray-600 disabled:opacity-50'
-                              }`} 
-                              title={isMe ? "Por seguridad, no puedes suspender tu propia cuenta" : "Desactivar Acceso"}
-                            >
-                              {actionLoadingId === usr.id ? <Loader2 size={16} className="animate-spin text-gray-500" /> : <UserX size={16} />}
-                            </motion.button>
-                          </div>
-                        </div>
-
-                        {usr.email && (
-                          <div className="mb-4 text-[11px] font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/70 flex items-center gap-2 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-xl px-3 py-2 border border-gray-100 dark:border-gray-700 lya:border-lya-border/20">
-                            <Mail size={14} className="shrink-0" /> <span className="truncate">{usr.email}</span>
-                          </div>
-                        )}
-
-                        <div className="pt-4 border-t border-gray-100 dark:border-gray-700/80 lya:border-lya-border/20 flex items-center justify-between">
-                          <span className={`text-[10px] font-black uppercase px-3 py-1.5 rounded-xl border ${
-                            usr.role === 'Administrador' 
-                              ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800/50' 
-                              : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800/50 lya:bg-lya-primary/10 lya:text-lya-primary lya:border-lya-primary/30'
-                          }`}>
-                            {usr.role}
-                          </span>
-                          <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-900/20 lya:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-500/20 px-3 py-1.5 rounded-xl">
-                            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            <span className="text-[10px] font-black tracking-wide text-emerald-600 dark:text-emerald-400">
-                              ACTIVO
-                            </span>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })
-                )}
-              </AnimatePresence>
+                        </motion.div>
+                      );
+                    })
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           </div>
 
@@ -822,7 +830,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       </motion.button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-4">
+                    <div className="grid grid-cols-1 gap-4 relative">
                       <AnimatePresence mode="popLayout">
                         {filteredInactiveUsers.map((usr) => {
                           const isMe = currentUser?.id === usr.id;
