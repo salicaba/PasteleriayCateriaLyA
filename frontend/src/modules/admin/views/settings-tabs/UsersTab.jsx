@@ -1,9 +1,39 @@
 // src/modules/admin/views/settings-tabs/UsersTab.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom'; // 🔥 FIX: Súper poder para cubrir toda la pantalla
 import { motion, AnimatePresence } from 'framer-motion';
-import { Users, Shield, Mail, Eye, EyeOff, Loader2, Save, Edit2, UserX, UserCheck, Info, List, ArchiveRestore, X, Check } from 'lucide-react';
+import {
+  Users, Shield, ShieldCheck, Briefcase, LayoutGrid, Mail, Eye, EyeOff,
+  Loader2, Save, Edit2, UserX, UserCheck, Info, List, ArchiveRestore, X, Check
+} from 'lucide-react';
 import client from '../../../../api/client';
+
+const ROLE_FILTERS = [
+  {
+    id: 'ALL',
+    label: 'Todos',
+    icon: LayoutGrid,
+    activeClass: 'bg-blue-600 dark:bg-blue-600 lya:bg-lya-primary text-white lya:text-lya-surface border-transparent shadow-lg shadow-blue-500/30 dark:shadow-blue-900/40 lya:shadow-lya-primary/30',
+    activeIconClass: 'text-white lya:text-lya-surface shrink-0',
+    activeBadgeClass: 'bg-white/25 text-white lya:text-lya-surface',
+  },
+  {
+    id: 'Administrador',
+    label: 'Administradores',
+    icon: ShieldCheck,
+    activeClass: 'bg-purple-600 dark:bg-purple-500 text-white border-transparent shadow-lg shadow-purple-500/30 dark:shadow-purple-900/40',
+    activeIconClass: 'text-white shrink-0',
+    activeBadgeClass: 'bg-white/25 text-white',
+  },
+  {
+    id: 'Empleado',
+    label: 'Empleados',
+    icon: Briefcase,
+    activeClass: 'bg-blue-600 dark:bg-blue-600 lya:bg-lya-primary text-white lya:text-lya-surface border-transparent shadow-lg shadow-blue-500/30 dark:shadow-blue-900/40 lya:shadow-lya-primary/30',
+    activeIconClass: 'text-white lya:text-lya-surface shrink-0',
+    activeBadgeClass: 'bg-white/25 text-white lya:text-lya-surface',
+  },
+];
 
 const StatCard = ({ title, value, icon: Icon, borderClass, iconColors, onClick, isActive }) => (
   <div 
@@ -57,6 +87,10 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
 
   const [mobileView, setMobileView] = useState('list');
   const [isTrashModalOpen, setIsTrashModalOpen] = useState(false);
+
+  // 🔥 FILTROS DE ROL (Activos y Modal de Suspendidos)
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState('ALL');
+  const [trashRoleFilter, setTrashRoleFilter] = useState('ALL');
 
   useEffect(() => {
     // 🔥 Leemos la sesión para saber qué usuario está conectado actualmente
@@ -184,8 +218,44 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
     setMobileView('list');
   };
 
-  const activeUsers = systemUsers.filter(u => u.isActive);
-  const inactiveUsers = systemUsers.filter(u => !u.isActive);
+  const activeUsers = useMemo(() => systemUsers.filter(u => u.isActive), [systemUsers]);
+  const inactiveUsers = useMemo(() => systemUsers.filter(u => !u.isActive), [systemUsers]);
+
+  // 🔥 Conteo y listado filtrado por rol (Personal Activo)
+  const roleCounts = useMemo(() => {
+    const counts = { ALL: activeUsers.length, Administrador: 0, Empleado: 0 };
+    activeUsers.forEach((u) => {
+      if (u?.role) {
+        counts[u.role] = (counts[u.role] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [activeUsers]);
+
+  const filteredActiveUsers = useMemo(() => {
+    if (selectedRoleFilter === 'ALL') return activeUsers;
+    return activeUsers.filter((u) => u.role === selectedRoleFilter);
+  }, [activeUsers, selectedRoleFilter]);
+
+  // 🔥 Conteo y listado filtrado por rol (Modal Suspendidos)
+  const trashRoleCounts = useMemo(() => {
+    const counts = { ALL: inactiveUsers.length, Administrador: 0, Empleado: 0 };
+    inactiveUsers.forEach((u) => {
+      if (u?.role) {
+        counts[u.role] = (counts[u.role] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [inactiveUsers]);
+
+  const filteredInactiveUsers = useMemo(() => {
+    if (trashRoleFilter === 'ALL') return inactiveUsers;
+    return inactiveUsers.filter((u) => u.role === trashRoleFilter);
+  }, [inactiveUsers, trashRoleFilter]);
+
+  const getRoleFilterLabel = (filterId) => {
+    return ROLE_FILTERS.find((f) => f.id === filterId)?.label || filterId;
+  };
 
   if (fetching) {
     return (
@@ -275,7 +345,7 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   className="w-full px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm" 
                 />
                 <p className="text-[10px] font-medium text-gray-400 ml-2 mt-1 italic">
-                  * Este es el nombre que aparecerá en el ticket ("Atendido por").
+- Este es el nombre que aparecerá en el ticket ("Atendido por").
                 </p>
               </div>
 
@@ -411,7 +481,10 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                 icon={UserX} 
                 borderClass="border-red-500 lya:border-red-400" 
                 iconColors={{ bg: "bg-red-500 lya:bg-red-500", text: "text-red-500 lya:text-red-500" }} 
-                onClick={() => setIsTrashModalOpen(true)}
+                onClick={() => {
+                  setTrashRoleFilter('ALL');
+                  setIsTrashModalOpen(true);
+                }}
                 isActive={isTrashModalOpen}
               />
             </div>
@@ -422,6 +495,47 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
               </h4>
               <p className="text-[11px] text-gray-400 italic hidden sm:block">Solo usuarios con acceso</p>
             </div>
+
+            {/* 🔥 BARRA DE FILTROS POR ROL (Estilo píldoras de Promociones / Menú) */}
+            {activeUsers.length > 0 && (
+              <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-1.5 px-0.5">
+                {ROLE_FILTERS.map((filter) => {
+                  const Icon = filter.icon;
+                  const isSelected = selectedRoleFilter === filter.id;
+                  const count = roleCounts[filter.id] || 0;
+
+                  return (
+                    <motion.button
+                      key={filter.id}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setSelectedRoleFilter(filter.id)}
+                      className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
+                        isSelected
+                          ? filter.activeClass
+                          : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
+                      }`}
+                    >
+                      <Icon
+                        size={16}
+                        strokeWidth={isSelected ? 2.5 : 2}
+                        className={isSelected ? filter.activeIconClass : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0'}
+                      />
+                      <span>{filter.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                          isSelected
+                            ? filter.activeBadgeClass
+                            : 'bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            )}
             
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <AnimatePresence mode="popLayout">
@@ -429,8 +543,33 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   <div className="col-span-1 sm:col-span-2 p-8 text-center bg-gray-50 dark:bg-gray-900/50 lya:bg-lya-bg/50 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-800 lya:border-lya-border/40">
                     <p className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60 font-bold">No hay usuarios activos. Crea uno en el formulario.</p>
                   </div>
+                ) : filteredActiveUsers.length === 0 ? (
+                  <motion.div
+                    key={`empty-${selectedRoleFilter}`}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{ duration: 0.2, ease: "easeOut" }}
+                    className="col-span-1 sm:col-span-2 p-8 text-center bg-white/80 dark:bg-gray-800/60 lya:bg-lya-surface/70 rounded-[2rem] border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 flex flex-col items-center justify-center"
+                  >
+                    <Users size={36} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30 mb-3" />
+                    <p className="text-gray-700 dark:text-gray-300 lya:text-lya-text font-black text-sm">
+                      Sin usuarios activos en "{getRoleFilterLabel(selectedRoleFilter)}"
+                    </p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">
+                      No hay personal registrado con este rol por el momento.
+                    </p>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setSelectedRoleFilter('ALL')}
+                      className="mt-4 px-5 py-2 rounded-full bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-bg border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black transition-colors outline-none"
+                    >
+                      Ver todo el personal
+                    </motion.button>
+                  </motion.div>
                 ) : (
-                  activeUsers.map((usr, index) => {
+                  filteredActiveUsers.map((usr) => {
                     // 🔥 FIX: Identificador Inteligente de Sesión Propia
                     const isMe = currentUser?.id === usr.id;
 
@@ -575,6 +714,49 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                   </motion.button>
                 </div>
 
+                {/* 🔥 BARRA DE FILTROS POR ROL EN SUSPENDIDOS */}
+                {inactiveUsers.length > 0 && (
+                  <div className="px-6 py-2.5 bg-gray-50/80 dark:bg-gray-900/90 lya:bg-lya-bg/70 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0">
+                    <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-1.5 px-0.5">
+                      {ROLE_FILTERS.map((filter) => {
+                        const Icon = filter.icon;
+                        const isSelected = trashRoleFilter === filter.id;
+                        const count = trashRoleCounts[filter.id] || 0;
+
+                        return (
+                          <motion.button
+                            key={filter.id}
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            onClick={() => setTrashRoleFilter(filter.id)}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all outline-none border shrink-0 ${
+                              isSelected
+                                ? filter.activeClass
+                                : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text/70 border-gray-200/90 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-600 md:hover:text-gray-800 dark:md:hover:text-white lya:md:hover:border-lya-primary/50 lya:md:hover:text-lya-text shadow-sm'
+                            }`}
+                          >
+                            <Icon
+                              size={15}
+                              strokeWidth={isSelected ? 2.5 : 2}
+                              className={isSelected ? filter.activeIconClass : 'text-gray-400 dark:text-gray-500 lya:text-lya-text/50 shrink-0'}
+                            />
+                            <span>{filter.label}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                                isSelected
+                                  ? filter.activeBadgeClass
+                                  : 'bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-500 dark:text-gray-400 lya:text-lya-text/60'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar bg-gray-50/30 dark:bg-gray-950/20 lya:bg-lya-bg/30">
                   {inactiveUsers.length === 0 ? (
                     <div className="flex flex-col items-center justify-center p-10 text-center">
@@ -583,10 +765,27 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                       </div>
                       <p className="text-gray-500 dark:text-gray-400 font-bold">No hay personal suspendido en este momento.</p>
                     </div>
+                  ) : filteredInactiveUsers.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center p-10 text-center">
+                      <div className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-surface p-5 rounded-[2rem] shadow-inner mb-4 transition-colors">
+                        <UserX size={36} className="text-gray-300 dark:text-gray-700 lya:text-lya-text/30" strokeWidth={1.5} />
+                      </div>
+                      <p className="text-gray-600 dark:text-gray-300 lya:text-lya-text font-black text-sm">
+                        No hay usuarios suspendidos en "{getRoleFilterLabel(trashRoleFilter)}".
+                      </p>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => setTrashRoleFilter('ALL')}
+                        className="mt-4 px-5 py-2 rounded-full bg-white md:hover:bg-gray-100 dark:bg-gray-800 dark:md:hover:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black shadow-sm transition-colors outline-none"
+                      >
+                        Ver todos los suspendidos
+                      </motion.button>
+                    </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-4">
                       <AnimatePresence mode="popLayout">
-                        {inactiveUsers.map((usr) => {
+                        {filteredInactiveUsers.map((usr) => {
                           const isMe = currentUser?.id === usr.id;
                           return (
                             <motion.div 
