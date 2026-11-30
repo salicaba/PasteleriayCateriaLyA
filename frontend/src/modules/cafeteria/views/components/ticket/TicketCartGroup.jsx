@@ -17,6 +17,26 @@ const parseAccountName = (str) => {
   return s;
 };
 
+// 🔥 FILTRO DE METADATA INTERNA: evita que banderas de pago/promo/liberación generen recuadros vacíos
+const isInternalMetaPrep = (prep) =>
+  !prep ||
+  typeof prep !== 'object' ||
+  prep._isPromoMeta ||
+  prep._isPaid ||
+  prep._isReleased ||
+  prep._isTicketDiscountMeta;
+
+const isDisplayablePrep = (prep) => {
+  if (isInternalMetaPrep(prep)) return false;
+  const tamano = typeof prep.tamano === 'string' ? prep.tamano.trim() : '';
+  const leche = typeof prep.leche === 'string' ? prep.leche.trim() : '';
+  const extras = Array.isArray(prep.extras) ? prep.extras.filter(Boolean) : [];
+  const hasTamano = Boolean(tamano) && tamano !== 'Estándar';
+  const hasLeche = Boolean(leche);
+  const hasExtras = extras.length > 0;
+  return hasTamano || hasLeche || hasExtras;
+};
+
 export const TicketCartGroup = ({
   cuentaName, items, isActive, isDragTarget, subtotalCuenta,
   isCuentaPagada, isCompletamentePagada, isTodoEntregadoEnCuenta,
@@ -83,7 +103,7 @@ export const TicketCartGroup = ({
 
   const getPrepStr = (item) => {
     if (!item?.preparaciones || item.preparaciones.length === 0) return "";
-    const validPreps = item.preparaciones.filter(p => p && !p._isPromoMeta);
+    const validPreps = item.preparaciones.filter(isDisplayablePrep);
     if (validPreps.length === 0) return "";
     const p = validPreps[0];
     return `${p.tamano || 'Estándar'}-${p.leche || 'Ninguna'}-${(p.extras || []).slice().sort().join(',')}`;
@@ -125,7 +145,7 @@ export const TicketCartGroup = ({
 
       if (existing) { 
           existing.qty += item.qty; 
-          const newPreps = item.preparaciones ? item.preparaciones.filter(p => !p._isPromoMeta) : [];
+          const newPreps = item.preparaciones ? item.preparaciones.filter(p => !isInternalMetaPrep(p)) : [];
           existing.preparaciones = [...existing.preparaciones, ...newPreps]; 
           existing._groupedItems.push(...subItems); 
       } else { 
@@ -393,11 +413,8 @@ export const TicketCartGroup = ({
           const isStatusLocked = isCuentaPagada || isCompletamentePagada;
           const isLimitReached = item.controlarStock && globalUnsentQtyMap?.[item.id] >= item.stock && item.stock > 0;
 
-          const hasRealPreparations = item.preparaciones?.some(prep => {
-            if (!prep || Object.keys(prep).length === 0 || prep._isPromoMeta) return false;
-            if (prep.tamano === 'Estándar' && !prep.leche && (!prep.extras || prep.extras.length === 0)) return false;
-            return true;
-          });
+          const visiblePreparations = (item.preparaciones || []).filter(isDisplayablePrep);
+          const hasRealPreparations = visiblePreparations.length > 0;
 
           const lockKeyAdd = `${uniqueId}-add`;
           const lockKeyRemove = `${uniqueId}-rem`;
@@ -571,12 +588,18 @@ export const TicketCartGroup = ({
 
                 {!isVirtualDiscount && hasRealPreparations && (
                   <div className="space-y-1 pointer-events-none mt-1.5">
-                    {item.preparaciones?.map((prep, pIdx) => {
-                      if (!prep || Object.keys(prep).length === 0 || prep._isPromoMeta || (prep.tamano === 'Estándar' && !prep.leche && (!prep.extras || prep.extras.length === 0))) return null;
+                    {visiblePreparations.map((prep, pIdx) => {
+                      const tamano = typeof prep.tamano === 'string' ? prep.tamano.trim() : '';
+                      const leche = typeof prep.leche === 'string' ? prep.leche.trim() : '';
+                      const extras = Array.isArray(prep.extras) ? prep.extras.filter(Boolean) : [];
                       return (
                         <div key={pIdx} className="bg-gray-100/80 dark:bg-gray-900/60 lya:bg-lya-surface rounded-md p-1.5 flex flex-col gap-0.5 border border-gray-200/50 dark:border-gray-800/50 lya:border-lya-border/40">
-                          <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 uppercase flex items-center gap-1.5"><Info size={10} /> {prep.tamano} {prep.leche && `• ${prep.leche}`}</span>
-                          {prep.extras?.length > 0 && <span className="text-[9px] font-black text-orange-500 dark:text-orange-400 lya:text-lya-primary">+ {prep.extras.join(', ')}</span>}
+                          {(tamano || leche) && (
+                            <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 uppercase flex items-center gap-1.5">
+                              <Info size={10} /> {tamano} {leche && (tamano ? `• ${leche}` : leche)}
+                            </span>
+                          )}
+                          {extras.length > 0 && <span className="text-[9px] font-black text-orange-500 dark:text-orange-400 lya:text-lya-primary">+ {extras.join(', ')}</span>}
                         </div>
                       );
                     })}
