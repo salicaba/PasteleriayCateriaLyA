@@ -1,6 +1,7 @@
 // src/modules/cafeteria/controllers/useQrController.js
-import { useState, useEffect } from 'react';
-import client from '../../../api/client.js'; 
+import { useState, useEffect, useCallback } from 'react';
+import client from '../../../api/client.js';
+import { socket } from '../../../api/socket';
 
 export const useQrController = () => {
   const [mesas, setMesas] = useState([]);
@@ -33,6 +34,39 @@ export const useQrController = () => {
     }, 3500);
   };
 
+  const setMesasIfChanged = useCallback((incomingTables) => {
+    if (!Array.isArray(incomingTables)) return;
+    setMesas((prev) =>
+      JSON.stringify(prev) === JSON.stringify(incomingTables) ? prev : incomingTables
+    );
+  }, []);
+
+  const fetchQrStatus = useCallback(async () => {
+    try {
+      const res = await client.get('/settings/qr-status');
+      setIsQrActive(res.data.active);
+    } catch (error) {
+      console.error("Error al obtener estado QR:", error);
+    }
+  }, []);
+
+  const fetchTables = useCallback(async (showLoader = true) => {
+    if (showLoader) setIsLoading(true);
+    try {
+      const response = await client.get('/pos/tables', { params: { _t: Date.now() } });
+      if (Array.isArray(response.data)) {
+        setMesasIfChanged(response.data);
+      }
+    } catch (error) {
+      if (showLoader) {
+        showToast('Error al sincronizar las mesas', 'error');
+        setMesas([]);
+      }
+    } finally {
+      if (showLoader) setIsLoading(false);
+    }
+  }, [setMesasIfChanged]);
+
   useEffect(() => {
     const fetchInitialData = async () => {
       setIsLoading(true);
@@ -40,16 +74,39 @@ export const useQrController = () => {
       setIsLoading(false);
     };
     fetchInitialData();
-  }, []);
+  }, [fetchTables, fetchQrStatus]);
 
-  const fetchQrStatus = async () => {
-    try {
-      const res = await client.get('/settings/qr-status');
-      setIsQrActive(res.data.active);
-    } catch (error) {
-      console.error("Error al obtener estado QR:", error);
-    }
-  };
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL DE MESAS Y ESTADO QR VÍA SOCKET.IO
+  useEffect(() => {
+    const handleTablesUpdated = (payload) => {
+      if (Array.isArray(payload?.tables)) {
+        setMesasIfChanged(payload.tables);
+        return;
+      }
+      fetchTables(false);
+    };
+
+    const handleQrStatusChanged = (active) => {
+      if (typeof active === 'boolean') {
+        setIsQrActive(active);
+      }
+    };
+
+    const handleReconnect = () => {
+      fetchTables(false);
+      fetchQrStatus();
+    };
+
+    socket.on('tables:updated', handleTablesUpdated);
+    socket.on('qr:status_changed', handleQrStatusChanged);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('tables:updated', handleTablesUpdated);
+      socket.off('qr:status_changed', handleQrStatusChanged);
+      socket.off('connect', handleReconnect);
+    };
+  }, [fetchTables, fetchQrStatus, setMesasIfChanged]);
 
   const toggleQrService = async (newStatus) => {
     setIsTogglingQr(true);
@@ -66,24 +123,18 @@ export const useQrController = () => {
     }
   };
 
-  const fetchTables = async (showLoader = true) => {
-    if (showLoader) setIsLoading(true);
-    try {
-      const response = await client.get('/pos/tables');
-      setMesas(response.data);
-    } catch (error) {
-      showToast('Error al sincronizar las mesas', 'error');
-      setMesas([]);
-    } finally {
-      if (showLoader) setIsLoading(false);
-    }
-  };
-
   const addMesa = async () => {
     setIsAdding(true);
     try {
-      await client.post('/pos/tables', { zone: 'salon' });
-      await fetchTables(false);
+      const response = await client.post('/pos/tables', { zone: 'salon' });
+      const createdTable = response.data;
+      if (createdTable?.id) {
+        setMesas((prev) =>
+          prev.some((m) => m.id === createdTable.id) ? prev : [...prev, createdTable]
+        );
+      } else {
+        await fetchTables(false);
+      }
       showToast('Mesa agregada exitosamente');
     } catch (error) {
       showToast('No se pudo crear la mesa', 'error');
@@ -95,8 +146,12 @@ export const useQrController = () => {
   const removeMesa = async (id) => {
     setRemovingId(id);
     try {
-      await client.delete(`/pos/tables/${id}`);
-      await fetchTables(false); 
+      const response = await client.delete(`/pos/tables/${id}`);
+      if (Array.isArray(response.data?.tables)) {
+        setMesasIfChanged(response.data.tables);
+      } else {
+        await fetchTables(false);
+      }
       showToast('Mesa eliminada correctamente');
       return true; 
     } catch (error) {

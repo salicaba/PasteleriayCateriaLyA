@@ -61,8 +61,20 @@ export const createTable = async (req, res) => {
       zone: zone || 'salon', 
       qrToken: `qr-${Date.now()}-${nextNumber}` 
     });
+
+    const allActiveTables = await Table.findAll({
+      where: { status: 'active' },
+      order: [['id', 'ASC']]
+    });
     
-    getIO().emit('pos:update');
+    try {
+      const io = getIO();
+      io.emit('pos:update');
+      io.emit('tables:updated', { action: 'created', table: newTable, tables: allActiveTables });
+    } catch (err) {
+      console.warn('⚠️ Socket.io no está listo para emitir tables:updated:', err.message);
+    }
+
     res.status(201).json(newTable);
   } catch (error) { 
     res.status(500).json({ message: 'Error al crear mesa', error: error.message }); 
@@ -98,9 +110,21 @@ export const deleteTable = async (req, res) => {
         await remainingTables[i].update({ number: newNumber });
       }
     }
+
+    const allActiveTables = await Table.findAll({
+      where: { status: 'active' },
+      order: [['id', 'ASC']]
+    });
     
-    getIO().emit('pos:update');
-    res.json({ message: 'Mesa eliminada y re-indexada correctamente' });
+    try {
+      const io = getIO();
+      io.emit('pos:update');
+      io.emit('tables:updated', { action: 'deleted', deletedId: id, tables: allActiveTables });
+    } catch (err) {
+      console.warn('⚠️ Socket.io no está listo para emitir tables:updated:', err.message);
+    }
+
+    res.json({ message: 'Mesa eliminada y re-indexada correctamente', tables: allActiveTables });
   } catch (error) { 
     res.status(500).json({ message: 'Error al eliminar mesa', error: error.message }); 
   }

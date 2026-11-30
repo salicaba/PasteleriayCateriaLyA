@@ -65,6 +65,26 @@ export const QrControlPage = () => {
     return () => socket.off('config:update', handleConfigUpdate);
   }, []);
 
+  // 🔥 Mantiene sincronizados los modales/selección si otro equipo agrega, elimina o renumera una mesa
+  useEffect(() => {
+    setPreviewMesa((prev) => {
+      if (!prev || prev.isLlevar) return prev;
+      return mesas.find((m) => m.id === prev.id) || null;
+    });
+
+    setMesaToDelete((prev) => {
+      if (!prev) return prev;
+      return mesas.find((m) => m.id === prev.id) || null;
+    });
+
+    setSelectedToPrint((prev) => {
+      if (prev.length === 0) return prev;
+      const validIds = new Set(['llevar', ...mesas.map((m) => m.id)]);
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [mesas]);
+
   const toggleGranularQr = async (identifier) => {
     setIsTogglingLocal(identifier);
     try {
@@ -323,10 +343,10 @@ export const QrControlPage = () => {
           {zonaActiva === 'salon' ? (
             <motion.div 
               key="salon" 
-              initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.3, ease: "easeOut" }}
-              className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 items-start auto-rows-max"
+              initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.2, ease: "easeOut" }}
+              className="relative grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-6 items-start auto-rows-max"
             >
-              <AnimatePresence mode='popLayout'>
+              <AnimatePresence initial={false} mode='popLayout'>
                 {mesas.map((mesa) => {
                   const identifier = `mesa-${mesa.number}`;
                   const isLocallyDisabled = disabledQrs.includes(identifier);
@@ -336,11 +356,15 @@ export const QrControlPage = () => {
                     <motion.div 
                       key={mesa.id}
                       layout="position"
-                      initial={{ opacity: 0, scale: 0.9 }}
+                      initial={{ opacity: 0, scale: 0.94 }}
                       animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.8 }}
-                      transition={{ duration: 0.2, ease: "easeOut" }}
-                      className={`w-full max-w-[320px] mx-auto md:mx-0 border-2 p-6 rounded-[2rem] shadow-sm relative overflow-hidden flex flex-col transition-all md:hover:shadow-md md:hover:-translate-y-1 ${
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      transition={{
+                        duration: 0.2,
+                        ease: "easeOut",
+                        layout: { duration: 0.22, ease: "easeOut" }
+                      }}
+                      className={`w-full max-w-[320px] mx-auto md:mx-0 border-2 p-6 rounded-[2rem] shadow-sm relative overflow-hidden flex flex-col transition-[background-color,border-color,box-shadow] duration-200 md:hover:shadow-md ${
                         !isThisMesaActive 
                           ? 'bg-gray-50/80 dark:bg-gray-900/50 lya:bg-lya-bg/50 border-red-200 dark:border-red-900/30' 
                           : 'bg-white dark:bg-gray-900 lya:bg-lya-surface border-gray-100 dark:border-gray-800 lya:border-lya-border/30 md:hover:border-gray-200 dark:md:hover:border-gray-700 lya:hover:border-lya-border/50'
@@ -362,7 +386,7 @@ export const QrControlPage = () => {
                             onClick={() => toggleGranularQr(identifier)}
                             disabled={isTogglingLocal === identifier || !isQrActive}
                             title={!isQrActive ? 'Sistema Global Apagado' : (isLocallyDisabled ? 'Reactivar Mesa' : 'Suspender Mesa')}
-                            className={`p-2.5 rounded-xl transition-all outline-none select-none ${
+                            className={`p-2.5 rounded-xl transition-colors outline-none select-none ${
                               !isQrActive 
                                 ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 cursor-not-allowed opacity-50' 
                                 : isLocallyDisabled
@@ -381,7 +405,7 @@ export const QrControlPage = () => {
                             whileTap={{ scale: 0.9 }}
                             onClick={() => setMesaToDelete(mesa)}
                             disabled={removingId === mesa.id}
-                            className="p-2.5 text-gray-400 md:hover:text-red-500 md:hover:bg-red-50 dark:md:hover:bg-red-500/10 lya:text-lya-text/40 lya:hover:text-red-500 lya:hover:bg-red-500/10 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed outline-none select-none"
+                            className="p-2.5 text-gray-400 md:hover:text-red-500 md:hover:bg-red-50 dark:md:hover:bg-red-500/10 lya:text-lya-text/40 lya:hover:text-red-500 lya:hover:bg-red-500/10 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed outline-none select-none"
                             title="Eliminar Mesa Definitivamente"
                           >
                             <Trash2 size={18} strokeWidth={2.5} className="pointer-events-none" />
@@ -424,7 +448,7 @@ export const QrControlPage = () => {
                         whileTap={{ scale: 0.95 }}
                         onClick={() => setPreviewMesa(mesa)}
                         disabled={!isThisMesaActive}
-                        className={`w-full mt-auto py-3.5 rounded-2xl text-sm font-black transition-all flex items-center justify-center gap-2 shadow-lg outline-none select-none ${
+                        className={`w-full mt-auto py-3.5 rounded-2xl text-sm font-black transition-colors flex items-center justify-center gap-2 shadow-lg outline-none select-none ${
                           !isThisMesaActive 
                             ? 'bg-gray-200 dark:bg-gray-800 text-gray-400 shadow-none cursor-not-allowed border-transparent'
                             : 'bg-orange-500 md:hover:bg-orange-600 dark:bg-orange-600 dark:md:hover:bg-orange-500 lya:bg-lya-primary lya:hover:bg-lya-primary/90 text-white lya:text-lya-surface shadow-orange-500/30 border-transparent'
