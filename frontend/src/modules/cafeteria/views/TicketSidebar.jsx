@@ -23,6 +23,22 @@ const parseAccountName = (str) => {
   return s;
 };
 
+const isInternalMetaPrep = (prep) =>
+  !prep ||
+  typeof prep !== 'object' ||
+  prep._isPromoMeta ||
+  prep._isPaid ||
+  prep._isReleased ||
+  prep._isTicketDiscountMeta;
+
+const isDisplayablePrep = (prep) => {
+  if (isInternalMetaPrep(prep)) return false;
+  const tamano = typeof prep.tamano === 'string' ? prep.tamano.trim() : '';
+  const leche = typeof prep.leche === 'string' ? prep.leche.trim() : '';
+  const extras = Array.isArray(prep.extras) ? prep.extras.filter(Boolean) : [];
+  return (Boolean(tamano) && tamano !== 'Estándar') || Boolean(leche) || extras.length > 0;
+};
+
 export const TicketSidebar = ({ 
   cart, total, hasUnsentItems, unsentTotal, mesaTotal, 
   onAdd, onRemove, onDelete, onSendToKitchen, onCheckout,
@@ -114,7 +130,7 @@ export const TicketSidebar = ({
 
   const getPrepStr = (item) => {
     if (!item?.preparaciones || item.preparaciones.length === 0) return "";
-    const validPreps = item.preparaciones.filter(p => p && !p._isPromoMeta);
+    const validPreps = item.preparaciones.filter(isDisplayablePrep);
     if (validPreps.length === 0) return "";
     const p = validPreps[0];
     return `${p.tamano || 'Estándar'}-${p.leche || 'Ninguna'}-${(p.extras || []).slice().sort().join(',')}`;
