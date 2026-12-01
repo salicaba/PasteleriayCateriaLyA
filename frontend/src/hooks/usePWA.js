@@ -1,5 +1,5 @@
 // frontend/src/hooks/usePWA.js
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
 export const usePWA = () => {
@@ -7,11 +7,12 @@ export const usePWA = () => {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [swInfo, setSwInfo] = useState(null);
+  const isReloadingRef = useRef(false);
 
   // 🔥 INTERCEPTOR DEL SERVICE WORKER PARA ACTUALIZACIONES
   const {
     needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
+    updateServiceWorker: rawUpdateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(swUrl, r) {
       if (r) {
@@ -22,6 +23,36 @@ export const usePWA = () => {
       console.error('Error en el registro del SW:', error);
     },
   });
+
+  // 🔥 ACTUALIZACIÓN BLINDADA (funciona en navegador y en PWA instalada sin botón de recargar)
+  const updateServiceWorker = useCallback(async (reloadPage = true) => {
+    if (isReloadingRef.current) return;
+
+    const triggerReload = () => {
+      if (isReloadingRef.current) return;
+      isReloadingRef.current = true;
+      window.location.reload();
+    };
+
+    if (reloadPage && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', triggerReload, { once: true });
+    }
+
+    try {
+      const reg = swInfo?.registration || (await navigator.serviceWorker?.getRegistration());
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      await rawUpdateServiceWorker(reloadPage);
+    } catch (err) {
+      console.error('Error al aplicar la actualización del SW:', err);
+    }
+
+    // 🔥 Respaldo de seguridad: si el navegador/PWA no dispara controllerchange en 2.5s, recargamos igual
+    if (reloadPage) {
+      setTimeout(triggerReload, 2500);
+    }
+  }, [swInfo, rawUpdateServiceWorker]);
 
   // 🔥 BÚSQUEDA ACTIVA DE ACTUALIZACIONES (al abrir, cada 60s y al volver a la app/red)
   useEffect(() => {
@@ -34,7 +65,6 @@ export const usePWA = () => {
       if (isChecking || !navigator.onLine) return;
       if (registration.installing) return;
 
-      // Si ya había una versión nueva descargada esperando, mostramos el modal de inmediato
       if (registration.waiting) {
         setNeedRefresh(true);
         return;
@@ -63,15 +93,12 @@ export const usePWA = () => {
       }
     };
 
-    // 1. Revisión inmediata al arrancar
     checkForUpdates();
 
-    // 2. Revisión periódica cada minuto mientras la pestaña esté visible
     const intervalId = setInterval(() => {
       if (!document.hidden) checkForUpdates();
     }, 60000);
 
-    // 3. Revisión instantánea al volver a la app o recuperar conexión
     const handleWakeUp = () => {
       if (!document.hidden) checkForUpdates();
     };
@@ -89,7 +116,6 @@ export const usePWA = () => {
   }, [swInfo, setNeedRefresh]);
 
   useEffect(() => {
-    // 1. Detección de entorno Standalone (App instalada Y ejecutándose como app)
     const checkStandalone = () => {
       return (
         (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
@@ -99,19 +125,14 @@ export const usePWA = () => {
     
     setIsStandalone(checkStandalone());
 
-    // 2. Captura del evento de instalación del navegador
     const handleBeforeInstallPrompt = (e) => {
       e.preventDefault();
       setDeferredPrompt(e);
       setIsInstallable(true);
     };
 
-    // 3. Limpieza post-instalación
     const handleAppInstalled = () => {
       setIsInstallable(false);
-      // 🔥 ELIMINAMOS EL CAMBIO DE ESTADO AQUÍ
-      // Instalar la app NO convierte a la pestaña actual en la app.
-      // El cliente debe quedarse exactamente donde estaba (el Login de su QR).
       setDeferredPrompt(null);
     };
 
@@ -138,7 +159,6 @@ export const usePWA = () => {
     return outcome;
   };
 
-  // Exponemos los métodos y estados del Service Worker al ecosistema
   return { 
     isInstallable, 
     promptInstall, 
