@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, History, ArrowDownToLine, Trash2, AlertTriangle, ArrowRightLeft, MessageSquare, ChevronDown, PackageMinus, PackagePlus, Loader2 } from 'lucide-react';
 import { socket } from '../../../api/socket';
@@ -21,15 +21,27 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
 
   const itemId = item?.id;
 
+  // 🔥 Refs estables para que los re-renders del reloj en App.jsx no reinicien el modal cada segundo
+  const getItemHistoryRef = useRef(controller.getItemHistory);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    getItemHistoryRef.current = controller.getItemHistory;
+  }, [controller.getItemHistory]);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   const loadHistory = useCallback(async (silent = false) => {
     if (!itemId) return;
     if (!silent) setLoadingHistory(true);
-    const data = await controller.getItemHistory(itemId);
+    const data = await getItemHistoryRef.current(itemId);
     setHistory(data);
     if (!silent) setLoadingHistory(false);
-  }, [controller, itemId]);
+  }, [itemId]);
 
-  // 🔥 Solo reinicia el formulario al abrir el modal o cambiar a OTRO insumo (no cuando el stock cambia en vivo)
+  // 🔥 Solo reinicia el formulario al abrir el modal o cambiar a OTRO insumo
   useEffect(() => {
     if (isOpen && itemId) {
       loadHistory(false);
@@ -49,7 +61,7 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
 
     const handleInventoryUpdated = (payload) => {
       if (payload?.action === 'deleted' && String(payload?.itemId) === String(itemId)) {
-        onClose();
+        onCloseRef.current?.();
         return;
       }
       const affectsThisItem =
@@ -73,7 +85,7 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
       socket.off('inventory:updated', handleInventoryUpdated);
       socket.off('connect', handleReconnect);
     };
-  }, [isOpen, itemId, loadHistory, onClose]);
+  }, [isOpen, itemId, loadHistory]);
 
   const confirmDelete = async () => {
     setIsDeleting(true);
