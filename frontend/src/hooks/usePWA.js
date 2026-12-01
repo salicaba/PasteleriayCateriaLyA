@@ -6,27 +6,87 @@ export const usePWA = () => {
   const [isInstallable, setIsInstallable] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [swInfo, setSwInfo] = useState(null);
 
   // 🔥 INTERCEPTOR DEL SERVICE WORKER PARA ACTUALIZACIONES
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
-    onRegistered(r) {
-      console.log('SW Registrado correctamente:', r);
-      
-      // 🔥 EL SECRETO: Forzar al SW a buscar actualizaciones cada minuto (60000ms).
-      // Como el POS nunca se recarga (F5), esto obliga al sistema a detectar tus deploys casi al instante.
+    onRegisteredSW(swUrl, r) {
       if (r) {
-        setInterval(() => {
-          r.update();
-        }, 60000); 
+        setSwInfo({ swUrl: swUrl || '/sw.js', registration: r });
       }
     },
     onRegisterError(error) {
       console.error('Error en el registro del SW:', error);
     },
   });
+
+  // 🔥 BÚSQUEDA ACTIVA DE ACTUALIZACIONES (al abrir, cada 60s y al volver a la app/red)
+  useEffect(() => {
+    if (!swInfo?.registration) return;
+
+    const { swUrl, registration } = swInfo;
+    let isChecking = false;
+
+    const checkForUpdates = async () => {
+      if (isChecking || !navigator.onLine) return;
+      if (registration.installing) return;
+
+      // Si ya había una versión nueva descargada esperando, mostramos el modal de inmediato
+      if (registration.waiting) {
+        setNeedRefresh(true);
+        return;
+      }
+
+      isChecking = true;
+      try {
+        const resp = await fetch(swUrl, {
+          cache: 'no-store',
+          headers: {
+            cache: 'no-store',
+            'cache-control': 'no-cache',
+          },
+        });
+
+        if (resp?.status === 200) {
+          await registration.update();
+          if (registration.waiting) {
+            setNeedRefresh(true);
+          }
+        }
+      } catch (err) {
+        // Silencioso ante microcortes de red
+      } finally {
+        isChecking = false;
+      }
+    };
+
+    // 1. Revisión inmediata al arrancar
+    checkForUpdates();
+
+    // 2. Revisión periódica cada minuto mientras la pestaña esté visible
+    const intervalId = setInterval(() => {
+      if (!document.hidden) checkForUpdates();
+    }, 60000);
+
+    // 3. Revisión instantánea al volver a la app o recuperar conexión
+    const handleWakeUp = () => {
+      if (!document.hidden) checkForUpdates();
+    };
+
+    window.addEventListener('online', handleWakeUp);
+    window.addEventListener('focus', handleWakeUp);
+    document.addEventListener('visibilitychange', handleWakeUp);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('online', handleWakeUp);
+      window.removeEventListener('focus', handleWakeUp);
+      document.removeEventListener('visibilitychange', handleWakeUp);
+    };
+  }, [swInfo, setNeedRefresh]);
 
   useEffect(() => {
     // 1. Detección de entorno Standalone (App instalada Y ejecutándose como app)
