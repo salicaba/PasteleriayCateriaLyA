@@ -32,6 +32,23 @@ const parseAccountData = (str) => {
   return { name: s, phone: '' };
 };
 
+// 🔥 FILTRO DE METADATA INTERNA: evita guiones vacíos por banderas de pago/promo/liberación
+const isInternalMetaPrep = (prep) =>
+  !prep ||
+  typeof prep !== 'object' ||
+  prep._isPromoMeta ||
+  prep._isPaid ||
+  prep._isReleased ||
+  prep._isTicketDiscountMeta;
+
+const isDisplayablePrep = (prep) => {
+  if (isInternalMetaPrep(prep)) return false;
+  const tamano = typeof prep.tamano === 'string' ? prep.tamano.trim() : '';
+  const leche = typeof prep.leche === 'string' ? prep.leche.trim() : '';
+  const extras = Array.isArray(prep.extras) ? prep.extras.filter(Boolean) : [];
+  return (Boolean(tamano) && tamano !== 'Estándar') || Boolean(leche) || extras.length > 0;
+};
+
 export const TicketPreviewModal = ({ 
   isOpen, 
   onClose, 
@@ -339,14 +356,15 @@ export const TicketPreviewModal = ({
 
                         const groupedItems = [];
                         accountItems.forEach(item => {
-                          const prepString = JSON.stringify(item.preparaciones || []);
-                          const key = `${item.id || item.nombre}-${!!item.isTakeaway}-${prepString}`;
+                          const visiblePreps = (item.preparaciones || []).filter(isDisplayablePrep);
+                          const prepString = JSON.stringify(visiblePreps);
+                          const key = `${item.id || item.nombre}-${Number(item.precio).toFixed(2)}-${!!item.isTakeaway}-${prepString}`;
                           
                           const existing = groupedItems.find(g => g.key === key);
                           if (existing) {
                             existing.qty += item.qty;
                           } else {
-                            groupedItems.push({ ...item, key, qty: item.qty });
+                            groupedItems.push({ ...item, key, qty: item.qty, _visiblePreps: visiblePreps });
                           }
                         });
 
@@ -379,14 +397,21 @@ export const TicketPreviewModal = ({
                                   </td>
                                   <td className="align-top pt-2 text-right font-medium text-black">${(item.precio * item.qty).toFixed(2)}</td>
                                 </tr>
-                                {item.preparaciones?.map((prep, pIdx) => {
-                                  if (!prep || (prep.tamano === 'Estándar' && !prep.leche && (!prep.extras || prep.extras.length === 0))) return null;
+                                {item._visiblePreps?.map((prep, pIdx) => {
+                                  const tamano = typeof prep.tamano === 'string' ? prep.tamano.trim() : '';
+                                  const leche = typeof prep.leche === 'string' ? prep.leche.trim() : '';
+                                  const extras = Array.isArray(prep.extras) ? prep.extras.filter(Boolean) : [];
+                                  const parts = [];
+                                  if (tamano && tamano !== 'Estándar') parts.push(tamano);
+                                  if (leche) parts.push(leche);
+                                  if (extras.length > 0) parts.push(`+${extras.join(', ')}`);
+                                  if (parts.length === 0) return null;
+
                                   return (
                                     <tr key={`p-${accName}-${idx}-${pIdx}`}>
                                       <td></td>
                                       <td colSpan="2" className="text-[10px] text-gray-500 italic pb-1 pr-1 break-words leading-tight">
-                                        - {prep.tamano} {prep.leche ? `• ${prep.leche}` : ''}
-                                        {prep.extras?.length > 0 && ` • +${prep.extras.join(', ')}`}
+                                        - {parts.join(' • ')}
                                       </td>
                                     </tr>
                                   );
