@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useFinanceController } from '../controllers/useFinanceController';
 import { TrendingUp, TrendingDown, DollarSign, Wallet, AlertCircle, Calendar, ChevronDown, Loader2 } from 'lucide-react';
+import { socket } from '../../../api/socket';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -97,9 +98,41 @@ export const NetProfitDashboard = () => {
   });
 
   const [timeRange, setTimeRange] = useState('this_month');
+  const syncTimerRef = useRef(null);
 
   useEffect(() => {
-    fetchFinancialSummary(startDate, endDate);
+    fetchFinancialSummary(startDate, endDate, false);
+  }, [startDate, endDate, fetchFinancialSummary]);
+
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Ingresos, Costo de Ventas y Gastos Operativos)
+  useEffect(() => {
+    const scheduleSilentSummaryRefresh = () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        fetchFinancialSummary(startDate, endDate, true);
+      }, 150);
+    };
+
+    socket.on('cash:updated', scheduleSilentSummaryRefresh);
+    socket.on('pos:update', scheduleSilentSummaryRefresh);
+    socket.on('orderPaid', scheduleSilentSummaryRefresh);
+    socket.on('orderCancelled', scheduleSilentSummaryRefresh);
+    socket.on('orderItemCancelled', scheduleSilentSummaryRefresh);
+    socket.on('pasteleria:updated', scheduleSilentSummaryRefresh);
+    socket.on('inventory:updated', scheduleSilentSummaryRefresh);
+    socket.on('connect', scheduleSilentSummaryRefresh);
+
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      socket.off('cash:updated', scheduleSilentSummaryRefresh);
+      socket.off('pos:update', scheduleSilentSummaryRefresh);
+      socket.off('orderPaid', scheduleSilentSummaryRefresh);
+      socket.off('orderCancelled', scheduleSilentSummaryRefresh);
+      socket.off('orderItemCancelled', scheduleSilentSummaryRefresh);
+      socket.off('pasteleria:updated', scheduleSilentSummaryRefresh);
+      socket.off('inventory:updated', scheduleSilentSummaryRefresh);
+      socket.off('connect', scheduleSilentSummaryRefresh);
+    };
   }, [startDate, endDate, fetchFinancialSummary]);
 
   const handleRangeChange = (val) => {
@@ -196,8 +229,7 @@ export const NetProfitDashboard = () => {
       transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte de la página principal
       className="h-full flex flex-col bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300"
     >
-      {/* 🔥 FIX: Aumentamos a z-[60] para que el dropdown flote por encima de todo */}
-      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-8 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-20 relative transition-colors">
+      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-8 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-30 relative transition-colors">
         <div className="flex items-center space-x-4">
           <div className="bg-emerald-500 dark:bg-emerald-600 lya:bg-lya-primary text-white lya:text-lya-surface p-3 rounded-2xl shadow-md shadow-emerald-500/20 dark:shadow-emerald-900/30 lya:shadow-lya-primary/20">
             <DollarSign size={28} />

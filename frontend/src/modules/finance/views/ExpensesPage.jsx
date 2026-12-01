@@ -5,9 +5,10 @@ import { useFinanceController } from '../controllers/useFinanceController';
 import { 
   Zap, Wrench, Package, Briefcase, Megaphone, HelpCircle, Plus, 
   Calendar, AlertTriangle, Loader2, CheckCircle2, AlertCircle, ChevronDown, 
-  Trash2, ArchiveRestore, X 
+  Trash2, ArchiveRestore, X, Receipt
 } from 'lucide-react';
 import { useTheme } from '../../../hooks/useTheme';
+import { socket } from '../../../api/socket';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -121,6 +122,8 @@ export const ExpensesPage = () => {
 
   const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [cancelModal, setCancelModal] = useState({ isOpen: false, expenseId: null, reason: '' });
+
+  const syncTimerRef = useRef(null);
   
   const isDarkMode = document.documentElement.classList.contains('dark');
 
@@ -137,8 +140,38 @@ export const ExpensesPage = () => {
   }, [isLoading]);
 
   useEffect(() => {
-    fetchExpenses(startDate, endDate);
+    fetchExpenses(startDate, endDate, false);
   }, [startDate, endDate, fetchExpenses]);
+
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Alta, Anulación y Restauración de Gastos)
+  useEffect(() => {
+    const scheduleSilentSync = () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        fetchExpenses(startDate, endDate, true);
+      }, 120);
+    };
+
+    socket.on('cash:updated', scheduleSilentSync);
+    socket.on('connect', scheduleSilentSync);
+
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      socket.off('cash:updated', scheduleSilentSync);
+      socket.off('connect', scheduleSilentSync);
+    };
+  }, [startDate, endDate, fetchExpenses]);
+
+  // 🔥 Si otro dispositivo ya anuló el gasto que estaba abierto en el modal, cerramos limpio
+  useEffect(() => {
+    if (!cancelModal.isOpen || !cancelModal.expenseId) return;
+    const stillActive = (expenses || []).some(
+      (ex) => String(ex.id) === String(cancelModal.expenseId) && ex.status === 'ACTIVE'
+    );
+    if (!stillActive && expenses.length > 0) {
+      setCancelModal({ isOpen: false, expenseId: null, reason: '' });
+    }
+  }, [expenses, cancelModal.isOpen, cancelModal.expenseId]);
 
   const handleRangeChange = (val) => {
     setTimeRange(val);
@@ -175,6 +208,7 @@ export const ExpensesPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!amount || !description || !expenseDate) return showNotification('Completa los campos obligatorios', 'error');
     
     setIsSubmitting(true);
@@ -191,7 +225,7 @@ export const ExpensesPage = () => {
         setAmount('');
         setDescription('');
         setExpenseDate(formatLocalInputDate(getMexicoCityDate())); 
-        await fetchExpenses(startDate, endDate);
+        await fetchExpenses(startDate, endDate, true);
       } else {
         showNotification(res.error || 'Error al registrar el gasto', 'error');
       }
@@ -207,7 +241,7 @@ export const ExpensesPage = () => {
       if (res.success) {
         showNotification('Gasto anulado. El dinero ha vuelto a caja.', 'success');
         setCancelModal({ isOpen: false, expenseId: null, reason: '' });
-        await fetchExpenses(startDate, endDate);
+        await fetchExpenses(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo anular el gasto', 'error');
       }
@@ -222,7 +256,7 @@ export const ExpensesPage = () => {
       const res = await restoreExpense(id);
       if (res.success) {
         showNotification('Gasto restaurado correctamente.', 'success');
-        await fetchExpenses(startDate, endDate);
+        await fetchExpenses(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo restaurar el gasto', 'error');
       }
@@ -301,8 +335,8 @@ export const ExpensesPage = () => {
             transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
             className="h-full w-full flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300 relative"
           >
-            {/* 🔥 FIX: Aumentamos a z-[60] para que el dropdown flote por encima de todo */}
-            <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-20 relative transition-colors">
+            {/* ENCABEZADO SUPERIOR CON FILTRO DE FECHAS */}
+            <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-30 relative transition-colors">
               <div className="flex items-center space-x-4">
                 <div className="bg-red-500 dark:bg-red-600 lya:bg-lya-primary text-white lya:text-lya-surface p-3 rounded-2xl shadow-md shadow-red-500/20 dark:shadow-red-900/30 lya:shadow-lya-primary/20">
                   <Briefcase size={28} />
@@ -390,14 +424,25 @@ export const ExpensesPage = () => {
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar pb-20 relative z-10">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* 🔥 CONTENEDOR PRINCIPAL CON SCROLL INDEPENDIENTE EN ESCRITORIO (Igual a Usuarios) */}
+            <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden custom-scrollbar pb-16 lg:pb-0 relative z-10">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-full lg:min-h-0 lg:grid-rows-[minmax(0,1fr)] lg:px-0.5 lg:pb-2">
                 
-                {/* FORMULARIO DE REGISTRO */}
-                <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 h-fit transition-colors">
-                  <h2 className="text-lg font-bold mb-4 text-gray-800 dark:text-white lya:text-lya-text border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 pb-3 transition-colors">Registrar Nuevo Gasto</h2>
-                  <form onSubmit={handleSubmit} className="space-y-5">
-                    
+                {/* 🔥 COLUMNA IZQUIERDA: FORMULARIO CON TÍTULO + BOTÓN FIJOS Y CAMPOS CON SCROLL PROPIO */}
+                <form 
+                  onSubmit={handleSubmit} 
+                  className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-xl border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 flex flex-col h-fit lg:self-start lg:max-h-full lg:min-h-0 overflow-hidden transition-colors"
+                >
+                  {/* Encabezado fijo de la tarjeta con ícono */}
+                  <div className="px-6 pt-6 pb-4 sm:px-7 sm:pt-7 shrink-0">
+                    <h2 className="font-bold text-gray-800 dark:text-white lya:text-lya-text text-xl flex items-center gap-3 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 pb-4 transition-colors">
+                      <Receipt size={24} className="text-red-500 lya:text-lya-primary shrink-0" />
+                      <span>Registrar Nuevo Gasto</span>
+                    </h2>
+                  </div>
+
+                  {/* Campos desplazables independientemente */}
+                  <div className="px-6 py-2 sm:px-7 space-y-5 flex-1 min-h-0 lg:overflow-y-auto custom-scrollbar">
                     <div>
                       <label className="block text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/50 tracking-widest mb-2 transition-colors">Fecha del Gasto</label>
                       <div className="flex items-center gap-2">
@@ -445,7 +490,7 @@ export const ExpensesPage = () => {
                               type="button"
                               key={cat.id}
                               onClick={() => setCategory(cat.id)}
-                              className={`p-3 rounded-2xl flex flex-col items-center gap-2 transition-all border-2 ${
+                              className={`p-3 rounded-2xl flex flex-col items-center gap-2 transition-colors border-2 ${
                                 isSelected 
                                   ? `border-red-500 dark:border-red-500/70 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 lya:border-lya-primary lya:bg-lya-primary/10 lya:text-lya-primary shadow-sm` 
                                   : 'border-gray-100 dark:border-gray-800 text-gray-500 dark:text-gray-400 md:hover:border-gray-300 dark:md:hover:border-gray-600 lya:border-lya-border/30 lya:text-lya-text/60 bg-gray-50/50 dark:bg-gray-800/50 lya:bg-transparent'
@@ -475,7 +520,7 @@ export const ExpensesPage = () => {
                       />
                     </div>
 
-                    <div>
+                    <div className="pb-2">
                       <label className="block text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/50 tracking-widest mb-2 transition-colors">Concepto / Descripción</label>
                       <textarea 
                         required 
@@ -486,22 +531,25 @@ export const ExpensesPage = () => {
                         className="w-full p-4 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40 outline-none focus:ring-2 focus:ring-red-500/50 dark:focus:ring-red-500/40 lya:focus:ring-lya-primary/50 text-sm font-medium resize-none transition-all text-justify"
                       ></textarea>
                     </div>
+                  </div>
 
+                  {/* Botón fijo al pie de la tarjeta */}
+                  <div className="px-6 pt-4 pb-6 sm:px-7 sm:pb-7 border-t border-gray-100 dark:border-gray-800/80 lya:border-lya-border/20 shrink-0 bg-white dark:bg-gray-900 lya:bg-lya-surface">
                     <motion.button 
                       whileTap={{ scale: 0.95 }}
                       type="submit" 
                       disabled={isSubmitting} 
-                      className="w-full py-4 bg-red-500 md:hover:bg-red-600 dark:bg-red-600 dark:md:hover:bg-red-500 lya:bg-lya-secondary lya:md:hover:bg-lya-secondary/90 text-white lya:text-lya-surface rounded-xl font-bold shadow-lg shadow-red-500/30 dark:shadow-red-900/30 lya:shadow-lya-secondary/30 flex justify-center items-center gap-2 transition-all transform md:hover:-translate-y-0.5 disabled:opacity-75 disabled:cursor-not-allowed disabled:transform-none"
+                      className="w-full py-4 bg-red-500 md:hover:bg-red-600 dark:bg-red-600 dark:md:hover:bg-red-500 lya:bg-lya-secondary lya:md:hover:bg-lya-secondary/90 text-white lya:text-lya-surface rounded-2xl font-bold shadow-lg shadow-red-500/30 dark:shadow-red-900/30 lya:shadow-lya-secondary/30 flex justify-center items-center gap-2 transition-colors disabled:opacity-75 disabled:cursor-not-allowed"
                     >
                       {isSubmitting ? <Loader2 className="animate-spin" size={20} /> : <Plus size={20} />}
                       {isSubmitting ? 'Procesando...' : 'Aplicar Gasto'}
                     </motion.button>
-                  </form>
-                </div>
+                  </div>
+                </form>
 
-                {/* HISTORIAL Y TOTAL */}
-                <div className="lg:col-span-2 flex flex-col gap-6 relative">
-                  <div className="bg-red-50 dark:bg-red-900/10 lya:bg-lya-secondary/10 border border-red-100 dark:border-red-900/30 lya:border-lya-secondary/20 p-8 rounded-[2rem] flex justify-between items-center shadow-sm transition-colors relative z-10">
+                {/* 🔥 COLUMNA DERECHA: TOTAL FIJO ARRIBA Y HISTORIAL CON SCROLL INDEPENDIENTE */}
+                <div className="lg:col-span-2 flex flex-col gap-6 relative lg:h-full lg:min-h-0 lg:overflow-hidden">
+                  <div className="shrink-0 bg-red-50 dark:bg-red-900/10 lya:bg-lya-secondary/10 border border-red-100 dark:border-red-900/30 lya:border-lya-secondary/20 p-8 rounded-[2rem] flex justify-between items-center shadow-sm transition-colors relative z-10">
                     <div>
                       <p className="text-red-500 dark:text-red-400 lya:text-lya-secondary font-black text-[11px] uppercase tracking-widest mb-1.5 transition-colors">
                         {timeRange === 'today' || timeRange === 'yesterday' ? 'Total Gastado este día' : 'Total Gastado en el periodo'}
@@ -515,7 +563,7 @@ export const ExpensesPage = () => {
                     </div>
                   </div>
 
-                  <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex-1 p-6 transition-colors relative overflow-hidden flex flex-col">
+                  <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex-1 lg:min-h-0 p-6 transition-colors relative overflow-hidden flex flex-col">
                     
                     {/* Carga Local del Componente (Sin Pantallazo Completo) */}
                     {isLoading && !isFullScreenLoader && (
@@ -524,7 +572,7 @@ export const ExpensesPage = () => {
                        </div>
                     )}
 
-                    <div className="flex justify-between items-center mb-6 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 pb-3 transition-colors shrink-0">
+                    <div className="flex justify-between items-center mb-5 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 pb-3 transition-colors shrink-0">
                       <h3 className="font-bold text-gray-800 dark:text-white lya:text-lya-text truncate">Historial de Gastos</h3>
                       <motion.button 
                         whileTap={{ scale: 0.95 }}
@@ -540,15 +588,15 @@ export const ExpensesPage = () => {
                       </motion.button>
                     </div>
                     
-                    <div className="flex-1 overflow-y-auto custom-scrollbar relative pr-2">
+                    <div className="flex-1 lg:min-h-0 overflow-y-auto custom-scrollbar relative pr-2">
                       {!isLoading && activeExpenses.length === 0 ? (
                         <div className="text-center py-16 text-gray-400 dark:text-gray-500 lya:text-lya-text/50">
                           <Briefcase size={48} className="mx-auto mb-4 opacity-20" />
                           <p className="font-bold text-lg text-center">No hay gastos activos registrados.</p>
                         </div>
                       ) : (
-                        <div className="space-y-4">
-                          {activeExpenses.map((ex, idx) => {
+                        <div className="relative flex flex-col gap-4 py-0.5">
+                          {activeExpenses.map((ex) => {
                             const catConfig = CATEGORIES.find(c => c.id === ex.expenseCategory) || CATEGORIES[5];
                             const Icon = catConfig.icon;
                             const dateObj = new Date(ex.createdAt);
@@ -562,12 +610,15 @@ export const ExpensesPage = () => {
                             return (
                               <motion.div 
                                 key={ex.id} 
-                                layout="position" // 🔥 FIX: Estabiliza la lista al anular un gasto
-                                initial={{ opacity: 0, y: 15 }} 
+                                layout="position"
+                                initial={{ opacity: 0, y: 10 }} 
                                 animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, scale: 0.95 }}
-                                transition={{ duration: 0.2, ease: "easeOut", delay: Math.min(idx * 0.02, 0.1) }} // 🔥 FIX
-                                className="flex flex-row items-start justify-between p-4 sm:p-5 rounded-[1.5rem] border bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700 md:hover:border-gray-300 dark:md:hover:border-gray-500 lya:bg-lya-surface lya:border-lya-border/50 shadow-sm transition-all gap-4"
+                                transition={{
+                                  duration: 0.2,
+                                  ease: "easeOut",
+                                  layout: { duration: 0.22, ease: "easeOut" }
+                                }}
+                                className="flex flex-row items-start justify-between p-4 sm:p-5 rounded-[1.5rem] border bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700 md:hover:border-gray-300 dark:md:hover:border-gray-500 lya:bg-lya-surface lya:border-lya-border/50 shadow-sm transition-[background-color,border-color,box-shadow] duration-200 gap-4"
                               >
                                 <div className="flex flex-row items-start gap-3 sm:gap-4 min-w-0 flex-1">
                                   <div className={`p-3 sm:p-3.5 rounded-xl shrink-0 transition-colors ${catConfig.color}`}>
@@ -770,12 +821,15 @@ export const ExpensesPage = () => {
                       return (
                         <motion.div 
                           key={ex.id} 
-                          layout="position" // 🔥 FIX: Para que no brinque al restaurar
-                          initial={{ opacity: 0, y: 15 }}
+                          layout="position"
+                          initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, scale: 0.95 }}
-                          transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
-                          className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-opacity gap-4"
+                          transition={{
+                            duration: 0.2,
+                            ease: "easeOut",
+                            layout: { duration: 0.22, ease: "easeOut" }
+                          }}
+                          className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-[background-color,border-color,opacity,box-shadow] duration-200 gap-4"
                         >
                           
                           <div className="flex flex-row items-center gap-4 flex-1 min-w-0 pr-4">
@@ -816,7 +870,7 @@ export const ExpensesPage = () => {
                               whileTap={{ scale: 0.95 }}
                               onClick={() => handleRestore(ex.id)}
                               disabled={actionLoadingId === ex.id}
-                              className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs uppercase tracking-wider font-bold transition-all bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 dark:md:hover:bg-emerald-900/40 lya:bg-emerald-500/10 lya:text-emerald-500 lya:md:hover:bg-emerald-500/20 disabled:opacity-50 shrink-0"
+                              className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs uppercase tracking-wider font-bold transition-colors bg-emerald-50 text-emerald-600 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-400 dark:md:hover:bg-emerald-900/40 lya:bg-emerald-500/10 lya:text-emerald-500 lya:md:hover:bg-emerald-500/20 disabled:opacity-50 shrink-0"
                             >
                               {actionLoadingId === ex.id ? <Loader2 size={16} className="animate-spin" /> : <ArchiveRestore size={16} />}
                               <span>

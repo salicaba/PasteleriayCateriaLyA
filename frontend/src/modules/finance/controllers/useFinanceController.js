@@ -3,18 +3,29 @@ import { useState, useCallback } from 'react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 
+const getAuthToken = () => {
+  let token = localStorage.getItem('lya_token');
+  if (!token) {
+    try {
+      const sessionStr = localStorage.getItem('lya_pos_session');
+      if (sessionStr) token = JSON.parse(sessionStr)?.userData?.token || null;
+    } catch (e) {}
+  }
+  return token;
+};
+
 export const useFinanceController = () => {
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState(null); 
   const [isLoading, setIsLoading] = useState(false);
   const [isSummaryLoading, setIsSummaryLoading] = useState(false); 
 
-  const fetchExpenses = useCallback(async (startDate, endDate) => {
-    setIsLoading(true);
+  const fetchExpenses = useCallback(async (startDate, endDate, silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
-      const token = localStorage.getItem('lya_token');
+      const token = getAuthToken();
       // source=MANUAL para ignorar reembolsos automáticos
-      let url = `${API_URL}/cash?type=EXPENSE&source=MANUAL`;
+      let url = `${API_URL}/cash?type=EXPENSE&source=MANUAL&_t=${Date.now()}`;
       
       if (startDate && endDate) {
         url += `&startDate=${startDate}&endDate=${endDate}`;
@@ -25,17 +36,19 @@ export const useFinanceController = () => {
       });
       if (!response.ok) throw new Error('Error al cargar gastos');
       const data = await response.json();
-      setExpenses(data);
+      if (Array.isArray(data)) {
+        setExpenses((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+      }
     } catch (err) {
       console.error(err);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, []);
 
   const registerExpense = async (expenseData) => {
     try {
-      const token = localStorage.getItem('lya_token');
+      const token = getAuthToken();
       const response = await fetch(`${API_URL}/cash/manual`, {
         method: 'POST',
         headers: { 
@@ -55,10 +68,10 @@ export const useFinanceController = () => {
     }
   };
 
-  // 🔥 NUEVO: Función para Anular Gasto (con motivo opcional)
+  // 🔥 Función para Anular Gasto (con motivo opcional)
   const cancelExpense = async (id, reason) => {
     try {
-      const token = localStorage.getItem('lya_token');
+      const token = getAuthToken();
       const response = await fetch(`${API_URL}/cash/${id}/cancel`, {
         method: 'POST',
         headers: { 
@@ -77,10 +90,10 @@ export const useFinanceController = () => {
     }
   };
 
-  // 🔥 NUEVO: Función para Restaurar Gasto
+  // 🔥 Función para Restaurar Gasto
   const restoreExpense = async (id) => {
     try {
-      const token = localStorage.getItem('lya_token');
+      const token = getAuthToken();
       const response = await fetch(`${API_URL}/cash/${id}/restore`, {
         method: 'POST',
         headers: { 
@@ -98,14 +111,14 @@ export const useFinanceController = () => {
     }
   };
 
-  const fetchFinancialSummary = useCallback(async (startDate, endDate) => {
-    setIsSummaryLoading(true);
+  const fetchFinancialSummary = useCallback(async (startDate, endDate, silent = false) => {
+    if (!silent) setIsSummaryLoading(true);
     try {
-      const token = localStorage.getItem('lya_token');
-      let url = `${API_URL}/cash/summary`;
+      const token = getAuthToken();
+      let url = `${API_URL}/cash/summary?_t=${Date.now()}`;
       
       if (startDate && endDate) {
-        url += `?startDate=${startDate}&endDate=${endDate}`;
+        url += `&startDate=${startDate}&endDate=${endDate}`;
       }
 
       const response = await fetch(url, {
@@ -114,11 +127,13 @@ export const useFinanceController = () => {
       
       if (!response.ok) throw new Error('Error al cargar el resumen financiero');
       const data = await response.json();
-      setSummary(data.metrics);
+      if (data?.metrics) {
+        setSummary((prev) => (JSON.stringify(prev) === JSON.stringify(data.metrics) ? prev : data.metrics));
+      }
     } catch (err) {
       console.error(err);
     } finally {
-      setIsSummaryLoading(false);
+      if (!silent) setIsSummaryLoading(false);
     }
   }, []);
 
