@@ -400,7 +400,7 @@ export const NetProfitDashboard = () => {
 
           <motion.div variants={itemVariants} className="w-full h-1 bg-gradient-to-r from-transparent via-gray-200 dark:via-gray-700 lya:via-lya-border/50 to-transparent my-6 transition-colors" />
 
-          {/* RESULTADO FINAL: UTILIDAD NETA */}
+          {/* RESULTADO FINAL: UTILIDAD NETA. */}
           <motion.div variants={itemVariants} className="bg-gray-900 dark:bg-black lya:bg-lya-primary p-8 md:p-12 rounded-[2.5rem] shadow-2xl relative overflow-hidden transform transition-all">
             <div className="absolute inset-0 bg-gradient-to-br from-yellow-400/20 dark:from-yellow-400/10 lya:from-white/20 to-transparent opacity-50 pointer-events-none transition-colors" />
             <div className="relative z-10 flex flex-col items-center text-center">
