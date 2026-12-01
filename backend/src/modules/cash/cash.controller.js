@@ -7,6 +7,7 @@ import Table from '../pos/Table.model.js';
 import Product from '../menu/Product.model.js';
 import PasteleriaOrder from '../pasteleria/PasteleriaOrder.model.js';
 import User from '../users/User.model.js';
+import { getIO } from '../../config/socket.js';
 import { Op } from 'sequelize';
 
 // =========================================================================
@@ -14,6 +15,15 @@ import { Op } from 'sequelize';
 // =========================================================================
 const getLocalNow = () => {
   return new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
+};
+
+const emitSocketSafe = (event, payload) => {
+  try {
+    const io = getIO();
+    if (io) io.emit(event, payload);
+  } catch (err) {
+    console.warn(`⚠️ Socket.io no está listo para emitir ${event}:`, err.message);
+  }
 };
 
 export const getTransactions = async (req, res) => {
@@ -163,6 +173,8 @@ export const registerManualTransaction = async (req, res) => {
       createdBy: req.user.id
     });
 
+    emitSocketSafe('cash:updated', { action: 'manual_created', transactionId: newTx.id });
+
     res.status(201).json({ message: 'Gasto registrado correctamente', data: newTx });
   } catch (error) {
     console.error("❌ ERROR AL REGISTRAR GASTO:", error);
@@ -184,6 +196,8 @@ export const cancelTransaction = async (req, res) => {
     if (!tx) return res.status(404).json({ message: 'Transacción no encontrada' });
     if (tx.status === 'CANCELLED') return res.status(400).json({ message: 'El movimiento ya está anulado' });
 
+    let updatedPedido = null;
+
     if (tx.source === 'CAFETERIA') {
       const order = await Order.findByPk(tx.referenceId);
       if (order) {
@@ -201,6 +215,8 @@ export const cancelTransaction = async (req, res) => {
       if (pedido) {
         pedido.abonos = (pedido.abonos || []).filter(a => a.id !== tx.id);
         await pedido.save();
+        const { imagenesReferencia, ...pedidoLigero } = pedido.toJSON();
+        updatedPedido = pedidoLigero;
       }
     }
 
@@ -213,6 +229,10 @@ export const cancelTransaction = async (req, res) => {
     }
 
     await tx.save();
+
+    emitSocketSafe('cash:updated', { action: 'cancelled', transactionId: tx.id });
+    if (tx.source === 'CAFETERIA') emitSocketSafe('pos:update');
+    if (updatedPedido) emitSocketSafe('pasteleria:updated', { action: 'abono', pedido: updatedPedido });
 
     res.json({ message: 'Movimiento anulado correctamente.', data: tx });
   } catch (error) {
@@ -232,6 +252,8 @@ export const restoreTransaction = async (req, res) => {
 
     if (!tx) return res.status(404).json({ message: 'Transacción no encontrada' });
     if (tx.status === 'ACTIVE') return res.status(400).json({ message: 'El movimiento ya está activo' });
+
+    let updatedPedido = null;
 
     if (tx.source === 'CAFETERIA') {
       const order = await Order.findByPk(tx.referenceId, { include: ['items'] });
@@ -256,6 +278,8 @@ export const restoreTransaction = async (req, res) => {
         if (!abonosActuales.some(a => a.id === tx.id)) {
           pedido.abonos = [...abonosActuales, { id: tx.id, fecha: tx.createdAt, monto: parseFloat(tx.amount) }];
           await pedido.save();
+          const { imagenesReferencia, ...pedidoLigero } = pedido.toJSON();
+          updatedPedido = pedidoLigero;
         }
       }
     }
@@ -264,6 +288,10 @@ export const restoreTransaction = async (req, res) => {
     tx.cancelledBy = null;
     tx.cancelledAt = null;
     await tx.save();
+
+    emitSocketSafe('cash:updated', { action: 'restored', transactionId: tx.id });
+    if (tx.source === 'CAFETERIA') emitSocketSafe('pos:update');
+    if (updatedPedido) emitSocketSafe('pasteleria:updated', { action: 'abono', pedido: updatedPedido });
 
     res.json({ message: 'Movimiento restaurado correctamente.', data: tx });
   } catch (error) {

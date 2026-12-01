@@ -1,5 +1,5 @@
 // src/modules/cash/controllers/useCashController.js
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../../api/client';
 import { socket } from '../../../api/socket';
 import toast from 'react-hot-toast';
@@ -23,14 +23,20 @@ export const useCashController = (user) => {
     message: ''
   });
 
+  const syncTimerRef = useRef(null);
+
   const fetchTransactions = useCallback(async (date, silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const response = await api.get(`/cash?date=${date}&type=INCOME`);
+      const response = await api.get('/cash', {
+        params: { date, type: 'INCOME', _t: Date.now() }
+      });
       setTransactions(response.data || []);
       toast.dismiss('fetch-cash-error');
     } catch (error) {
-      toast.error('Error al cargar los movimientos de caja', { id: 'fetch-cash-error' });
+      if (!silent) {
+        toast.error('Error al cargar los movimientos de caja', { id: 'fetch-cash-error' });
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -40,18 +46,32 @@ export const useCashController = (user) => {
     fetchTransactions(selectedDate);
   }, [selectedDate, fetchTransactions]);
 
-  // 🔥 Sincronización en tiempo real cuando se cobra o anula en otra terminal
+  // 🔥 Sincronización en tiempo real para Cafetería, Pastelería (anticipos/abonos/reembolsos/cancelaciones) y Caja
   useEffect(() => {
-    const onPosUpdate = () => fetchTransactions(selectedDate, true);
-    socket.on('pos:update', onPosUpdate);
-    socket.on('orderPaid', onPosUpdate);
-    socket.on('orderCancelled', onPosUpdate);
-    socket.on('orderItemCancelled', onPosUpdate);
+    const scheduleSilentRefresh = () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        fetchTransactions(selectedDate, true);
+      }, 120);
+    };
+
+    socket.on('pos:update', scheduleSilentRefresh);
+    socket.on('orderPaid', scheduleSilentRefresh);
+    socket.on('orderCancelled', scheduleSilentRefresh);
+    socket.on('orderItemCancelled', scheduleSilentRefresh);
+    socket.on('pasteleria:updated', scheduleSilentRefresh);
+    socket.on('cash:updated', scheduleSilentRefresh);
+    socket.on('connect', scheduleSilentRefresh);
+
     return () => {
-      socket.off('pos:update', onPosUpdate);
-      socket.off('orderPaid', onPosUpdate);
-      socket.off('orderCancelled', onPosUpdate);
-      socket.off('orderItemCancelled', onPosUpdate);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      socket.off('pos:update', scheduleSilentRefresh);
+      socket.off('orderPaid', scheduleSilentRefresh);
+      socket.off('orderCancelled', scheduleSilentRefresh);
+      socket.off('orderItemCancelled', scheduleSilentRefresh);
+      socket.off('pasteleria:updated', scheduleSilentRefresh);
+      socket.off('cash:updated', scheduleSilentRefresh);
+      socket.off('connect', scheduleSilentRefresh);
     };
   }, [selectedDate, fetchTransactions]);
 
