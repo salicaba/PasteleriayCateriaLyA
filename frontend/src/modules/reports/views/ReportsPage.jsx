@@ -106,7 +106,7 @@ const KPICard = ({ title, amount, trend, icon: Icon, type, delay }) => {
     <motion.div 
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 300, damping: 26, delay }}
+      transition={{ duration: 0.25, ease: "easeOut", delay }}
       className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-3xl md:hover:shadow-lg md:hover:-translate-y-1 shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex items-center justify-between transition-all duration-300"
     >
       <div>
@@ -171,14 +171,14 @@ export const ReportsPage = () => {
 
     switch(val) {
       case 'today':
-        start.setHours(0, 0, 0, 0); end.setHours(0, 0, 0, 0); break;
+        start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999); break;
       case 'yesterday':
         start.setDate(now.getDate() - 1); start.setHours(0, 0, 0, 0);
-        end.setDate(now.getDate() - 1); end.setHours(0, 0, 0, 0); break;
+        end.setDate(now.getDate() - 1); end.setHours(23, 59, 59, 999); break;
       case 'this_week':
         const firstDay = now.getDate() - now.getDay();
         start.setDate(firstDay); start.setHours(0, 0, 0, 0);
-        end.setDate(firstDay + 6); end.setHours(0, 0, 0, 0); break;
+        end.setDate(firstDay + 6); end.setHours(23, 59, 59, 999); break;
       case 'this_month':
         start = new Date(now.getFullYear(), now.getMonth(), 1, 0,0,0,0);
         end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23,59,59,999); break; 
@@ -298,7 +298,7 @@ export const ReportsPage = () => {
     <motion.div 
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 200, damping: 20 }}
+      transition={{ duration: 0.25, ease: "easeOut" }}
       className="h-full w-full flex-1 flex flex-col bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300 relative overflow-hidden"
     >
       
@@ -423,7 +423,7 @@ export const ReportsPage = () => {
 
         {/* INGRESOS DIARIOS */}
         <motion.div 
-          initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 300, damping: 26, delay: 0.25 }}
+          initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: "easeOut", delay: 0.25 }}
           className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300"
         >
           <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text mb-6 transition-colors">Tendencia de Ingresos Diarios</h3>
@@ -455,7 +455,7 @@ export const ReportsPage = () => {
 
         {/* PIES Y BARRAS PEQUEÑAS */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 300, damping: 26, delay: 0.3 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
+          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: "easeOut", delay: 0.3 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
             <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text mb-4 transition-colors">Ingresos por Origen</h3>
             <div className="h-[250px]">
               {chartData?.incomeSource?.some(item => item.value > 0) ? (
@@ -476,7 +476,7 @@ export const ReportsPage = () => {
             </div>
           </motion.div>
 
-          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 300, damping: 26, delay: 0.35 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
+          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: "easeOut", delay: 0.35 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
             <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text mb-4 transition-colors">Métodos de Pago</h3>
             <div className="h-[250px]">
               {chartData?.paymentMethods?.length > 0 ? (
@@ -540,7 +540,7 @@ export const ReportsPage = () => {
             </div>
           </motion.div>
 
-          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 300, damping: 26, delay: 0.4 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
+          <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: "easeOut", delay: 0.4 }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300">
             <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text mb-4 transition-colors">Gastos Operativos</h3>
             <div className="h-[250px]">
                {translatedOpexData?.length > 0 ? (
@@ -566,7 +566,7 @@ export const ReportsPage = () => {
         <motion.div 
           initial={{ opacity: 0, y: 15 }} 
           animate={{ opacity: 1, y: 0 }} 
-          transition={{ type: "spring", stiffness: 300, damping: 26, delay: 0.45 }}
+          transition={{ duration: 0.25, ease: "easeOut", delay: 0.45 }}
           className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors duration-300 relative"
         >
           {/* Elemento Decorativo Neo-Bento */}
@@ -734,16 +734,20 @@ export const ReportsPage = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800 lya:divide-lya-border/10">
-                  <AnimatePresence mode="popLayout">
+                  <AnimatePresence initial={false}>
                     {currentViewProducts.map((prod, index) => (
                       <motion.tr 
-                        key={prod.name + index}
-                        layout 
-                        initial={{ opacity: 0, y: 10 }}
+                        key={`${activeTab}-${prod.name}-${prod.departamento}`}
+                        layout="position"
+                        initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        transition={{ type: "spring", stiffness: 300, damping: 26, delay: Math.min(index * 0.01, 0.1) }}
-                        className="hover:bg-gray-50 dark:hover:bg-gray-800/40 lya:hover:bg-lya-bg/40 transition-colors"
+                        exit={{ opacity: 0 }}
+                        transition={{
+                          duration: 0.2,
+                          ease: "easeOut",
+                          layout: { duration: 0.22, ease: "easeOut" }
+                        }}
+                        className="md:hover:bg-gray-50 dark:md:hover:bg-gray-800/40 lya:md:hover:bg-lya-bg/40 transition-colors"
                       >
                         <td className="p-4">
                           <div className="flex items-center gap-3">

@@ -1,20 +1,24 @@
 // frontend/src/modules/reports/controllers/useReportsController.js
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import api from '../../../api/client';
-import { format, parseISO } from 'date-fns';
+import { socket } from '../../../api/socket';
+import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+const getMexicoCityNow = () =>
+  new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
+
 export const useReportsController = () => {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   
-  // 🔥 SEGURO DE FECHAS: Desde el día 1 a las 00:00:00 hasta el último día a las 23:59:59
+  // 🔥 SEGURO DE FECHAS: Desde el día 1 a las 00:00:00 hasta el último día a las 23:59:59 (Hora México)
   const [dateRange, setDateRange] = useState(() => {
-    const now = new Date();
+    const now = getMexicoCityNow();
     return {
       start: new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0),
       end: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
@@ -22,6 +26,9 @@ export const useReportsController = () => {
   });
   
   const [productFilter, setProductFilter] = useState('5');
+
+  const syncTimerRef = useRef(null);
+  const requestSeqRef = useRef(0);
 
   // 🔥 DETECCIÓN AUTOMÁTICA DE PERIODOS COMPLETOS (Mensual, Trimestral, Anual)
   const isFullMonth = useMemo(() => {
@@ -38,34 +45,86 @@ export const useReportsController = () => {
     return isFirstDay && isLastDay;
   }, [dateRange]);
 
-  const fetchReports = async () => {
+  const fetchReports = useCallback(async (silent = false) => {
     // 🔥 FIX: No intentar consultar la base de datos si las fechas están vacías
     if (!dateRange.start || !dateRange.end || isNaN(dateRange.start) || isNaN(dateRange.end)) {
       return; 
     }
 
-    setLoading(true);
+    const currentSeq = ++requestSeqRef.current;
+    if (!silent) setLoading(true);
+
     try {
       const response = await api.get('/reports/dashboard', {
         params: {
-          startDate: dateRange.start.toISOString(),
-          endDate: dateRange.end.toISOString()
+          startDate: format(dateRange.start, 'yyyy-MM-dd'),
+          endDate: format(dateRange.end, 'yyyy-MM-dd'),
+          _t: Date.now()
         }
       });
+
+      // Ignoramos respuestas viejas si ya se disparó una consulta más reciente
+      if (currentSeq !== requestSeqRef.current) return;
+
       if (response.data.success) {
-        setData(response.data.data);
+        const incoming = response.data.data;
+        setData((prev) =>
+          JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+        );
       }
     } catch (error) {
+      if (currentSeq !== requestSeqRef.current) return;
       console.error("Error cargando reportes:", error);
-      toast.error('Error al cargar la información financiera');
+      if (!silent) {
+        toast.error('Error al cargar la información financiera');
+      }
     } finally {
-      setLoading(false);
+      if (!silent && currentSeq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, [dateRange]);
 
   useEffect(() => {
-    fetchReports();
-  }, [dateRange]);
+    fetchReports(false);
+  }, [fetchReports]);
+
+  // 🔥 SINCRONIZACIÓN TOTAL EN TIEMPO REAL (Ventas, Abonos, Entregas, Gastos, Mermas, Arqueos y Menú)
+  useEffect(() => {
+    const scheduleSilentRefresh = () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        fetchReports(true);
+      }, 180);
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) scheduleSilentRefresh();
+    };
+
+    const events = [
+      'pos:update',
+      'orderPaid',
+      'orderCancelled',
+      'orderItemCancelled',
+      'pasteleria:updated',
+      'cash:updated',
+      'inventory:updated',
+      'stock:update',
+      'menu:update',
+      'menu:updated',
+      'connect'
+    ];
+
+    events.forEach((evt) => socket.on(evt, scheduleSilentRefresh));
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      events.forEach((evt) => socket.off(evt, scheduleSilentRefresh));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [fetchReports]);
 
   const chartData = useMemo(() => {
     if (!data) return {};
@@ -192,7 +251,7 @@ export const useReportsController = () => {
   }, [chartData.pasteleriaSales, productFilter]);
 
   const exportToExcel = () => {
-    if (!chartData.kpis) return;
+    if (!chartData.kpis || !dateRange.start || !dateRange.end) return;
     try {
       const wb = XLSX.utils.book_new();
 
@@ -244,7 +303,7 @@ export const useReportsController = () => {
         'Total del Día ($)': chartData.dailyTotals.global
       });
       const wsDiario = XLSX.utils.json_to_sheet(diariosData);
-      wsDiario['!cols'] = getAutoWidths(diariosData, Object.keys(diariosData[0]));
+      if (diariosData.length > 0) wsDiario['!cols'] = getAutoWidths(diariosData, Object.keys(diariosData[0]));
       XLSX.utils.book_append_sheet(wb, wsDiario, 'Ingresos Diarios');
 
       // 3. HOJA DE MÉTODOS DE PAGO
@@ -253,7 +312,7 @@ export const useReportsController = () => {
         'Ingreso ($)': p.value
       }));
       const wsPagos = XLSX.utils.json_to_sheet(pagosData);
-      wsPagos['!cols'] = getAutoWidths(pagosData, Object.keys(pagosData[0]));
+      if (pagosData.length > 0) wsPagos['!cols'] = getAutoWidths(pagosData, Object.keys(pagosData[0]));
       XLSX.utils.book_append_sheet(wb, wsPagos, 'Métodos de Pago');
 
       // 4. RENDIMIENTO DE PRODUCTOS
@@ -322,7 +381,7 @@ export const useReportsController = () => {
   };
 
   const exportToPDF = () => {
-    if (!chartData.kpis) return;
+    if (!chartData.kpis || !dateRange.start || !dateRange.end) return;
     try {
       const doc = new jsPDF();
       
