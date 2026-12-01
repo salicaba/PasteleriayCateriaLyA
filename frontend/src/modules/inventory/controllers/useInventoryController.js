@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { socket } from '../../../api/socket';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 
@@ -13,14 +14,18 @@ export const useInventoryController = () => {
   const [globalKpiOut, setGlobalKpiOut] = useState(0); // 🔥 NUEVO ESTADO
   const [isKardexLoading, setIsKardexLoading] = useState(false);
 
+  const syncTimerRef = useRef(null);
+
   // 🔥 SOLUCIÓN: Función maestra para garantizar que TODAS las peticiones lleven el Token de 24h
   const getAuthHeaders = () => {
     let token = localStorage.getItem('lya_token');
     const sessionStr = localStorage.getItem('lya_pos_session');
     
     if (sessionStr && !token) {
-      const sessionData = JSON.parse(sessionStr);
-      token = sessionData.userData?.token;
+      try {
+        const sessionData = JSON.parse(sessionStr);
+        token = sessionData.userData?.token;
+      } catch (e) {}
     }
 
     const headers = { 'Content-Type': 'application/json' };
@@ -34,7 +39,9 @@ export const useInventoryController = () => {
   const getUserIdFromSession = () => {
     const sessionStr = localStorage.getItem('lya_pos_session');
     if (sessionStr) {
-      return JSON.parse(sessionStr).userData?.id || null;
+      try {
+        return JSON.parse(sessionStr).userData?.id || null;
+      } catch (e) {}
     }
     return null;
   };
@@ -43,14 +50,16 @@ export const useInventoryController = () => {
   const fetchInventory = useCallback(async (silent = false) => {
     if (!silent) setIsLoading(true); 
     try {
-      const response = await fetch(`${API_URL}/inventory`, {
+      const response = await fetch(`${API_URL}/inventory?_t=${Date.now()}`, {
         headers: getAuthHeaders() // Inyectamos Header
       });
       if (!response.ok) throw new Error('Error al cargar el inventario');
       const data = await response.json();
-      setInventory(data);
+      if (Array.isArray(data)) {
+        setInventory((prev) => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data));
+      }
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
       console.error(err);
     } finally {
       if (!silent) setIsLoading(false);
@@ -59,6 +68,25 @@ export const useInventoryController = () => {
 
   useEffect(() => {
     fetchInventory(); 
+  }, [fetchInventory]);
+
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Almacén y Arqueo)
+  useEffect(() => {
+    const scheduleSilentSync = () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        fetchInventory(true);
+      }, 120);
+    };
+
+    socket.on('inventory:updated', scheduleSilentSync);
+    socket.on('connect', scheduleSilentSync);
+
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      socket.off('inventory:updated', scheduleSilentSync);
+      socket.off('connect', scheduleSilentSync);
+    };
   }, [fetchInventory]);
 
   // 2. Crear un nuevo insumo
@@ -81,9 +109,9 @@ export const useInventoryController = () => {
   };
 
   // 3. Obtener historial (Kardex) de un insumo específico
-  const getItemHistory = async (itemId) => {
+  const getItemHistory = useCallback(async (itemId) => {
     try {
-      const response = await fetch(`${API_URL}/inventory/${itemId}/history`, {
+      const response = await fetch(`${API_URL}/inventory/${itemId}/history?_t=${Date.now()}`, {
         headers: getAuthHeaders() // Inyectamos Header
       });
       if (!response.ok) throw new Error('Error al obtener el historial');
@@ -92,7 +120,7 @@ export const useInventoryController = () => {
       console.error(err);
       return [];
     }
-  };
+  }, []);
 
   // 4. Registrar una transacción (Entrada o Merma)
   const registerTransaction = async (transactionData) => {
@@ -182,18 +210,20 @@ export const useInventoryController = () => {
     }
   };
 
-  // 7. OBTENER KARDEX GLOBAL POR FECHAS
-  const fetchGlobalKardex = useCallback(async (startDate, endDate) => {
-    setIsKardexLoading(true);
-    const minLoadTime = new Promise(resolve => setTimeout(resolve, 800));
+  // 7. OBTENER KARDEX GLOBAL POR FECHAS (con soporte silent para tiempo real)
+  const fetchGlobalKardex = useCallback(async (startDate, endDate, silent = false) => {
+    if (!silent) setIsKardexLoading(true);
+    const minLoadTime = silent ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, 800));
     
     try {
-      let queryParams = '';
+      const params = new URLSearchParams();
       if (startDate && endDate) {
-        queryParams = `?startDate=${startDate}&endDate=${endDate}`;
+        params.set('startDate', startDate);
+        params.set('endDate', endDate);
       }
+      params.set('_t', String(Date.now()));
       
-      const response = await fetch(`${API_URL}/inventory/history/global${queryParams}`, {
+      const response = await fetch(`${API_URL}/inventory/history/global?${params.toString()}`, {
         headers: getAuthHeaders()
       });
       
@@ -205,10 +235,10 @@ export const useInventoryController = () => {
       setGlobalKpiOut(data.totalOut || 0); // 🔥 ATRAPAMOS EL NUEVO DATO
     } catch (err) {
       console.error(err);
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
       await minLoadTime;
-      setIsKardexLoading(false);
+      if (!silent) setIsKardexLoading(false);
     }
   }, []);
 

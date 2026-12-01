@@ -15,6 +15,20 @@ const getLocalNow = () => {
   return new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
 };
 
+// 🔥 HELPER TIEMPO REAL: Emite stock:update (compatibilidad) + inventory:updated
+const emitInventoryUpdate = (payload, stockUpdates = null) => {
+  try {
+    const io = getIO();
+    if (!io) return;
+    if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
+      io.emit('stock:update', stockUpdates);
+    }
+    io.emit('inventory:updated', payload);
+  } catch (err) {
+    console.warn('⚠️ Socket.io no está listo para emitir eventos de inventario:', err.message);
+  }
+};
+
 // 1. Obtener todo el inventario activo
 export const getInventory = async (req, res) => {
   try {
@@ -42,6 +56,8 @@ export const createItem = async (req, res) => {
       currentStock: 0,
       averageCost: 0 
     });
+
+    emitInventoryUpdate({ action: 'created', itemId: newItem.id, item: newItem });
 
     res.status(201).json({ message: 'Insumo creado con éxito', item: newItem });
   } catch (error) {
@@ -114,10 +130,10 @@ export const registerTransaction = async (req, res) => {
 
     await t.commit(); 
 
-    getIO().emit('stock:update', [{
-      id: inventoryItemId,
-      stock: newStock
-    }]);
+    emitInventoryUpdate(
+      { action: 'transaction', itemId: inventoryItemId, currentStock: newStock, averageCost: newAvgCost },
+      [{ id: inventoryItemId, stock: newStock }]
+    );
 
     res.status(201).json({ 
       message: 'Transacción registrada con éxito', 
@@ -161,6 +177,9 @@ export const deleteItem = async (req, res) => {
 
     // 🔥 FIX: FECHA PURA
     await item.update({ isActive: false, updatedAt: new Date() });
+
+    emitInventoryUpdate({ action: 'deleted', itemId: item.id });
+
     res.status(200).json({ message: 'Insumo eliminado correctamente' });
   } catch (error) {
     console.error('Error deleting item:', error);
@@ -283,9 +302,10 @@ export const processReconciliation = async (req, res) => {
 
     await t.commit();
 
-    if (stockUpdates.length > 0) {
-      getIO().emit('stock:update', stockUpdates);
-    }
+    emitInventoryUpdate(
+      { action: 'reconciliation', reconciliationId: reconciliation.id, updates: stockUpdates },
+      stockUpdates
+    );
 
     res.status(201).json({ 
       message: 'Arqueo procesado con éxito',
@@ -354,7 +374,10 @@ export const cancelTransaction = async (req, res) => {
     }, { transaction: t });
 
     await t.commit();
-    getIO().emit('stock:update', [{ id: item.id, stock: newStock }]);
+    emitInventoryUpdate(
+      { action: 'transaction_cancelled', itemId: item.id, transactionId: tx.id },
+      [{ id: item.id, stock: newStock }]
+    );
 
     res.json({ success: true, message: 'Movimiento anulado y stock devuelto.' });
   } catch (error) {
@@ -407,7 +430,10 @@ export const restoreTransaction = async (req, res) => {
     }, { transaction: t });
 
     await t.commit();
-    getIO().emit('stock:update', [{ id: item.id, stock: newStock }]);
+    emitInventoryUpdate(
+      { action: 'transaction_restored', itemId: item.id, transactionId: tx.id },
+      [{ id: item.id, stock: newStock }]
+    );
 
     res.json({ success: true, message: 'Movimiento restaurado con éxito.' });
   } catch (error) {

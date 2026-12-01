@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PackagePlus, Search, AlertCircle, Boxes, Loader2, CheckCircle2, TrendingUp, History, Calendar, Wallet, ChevronDown, Activity, Trash2, ArchiveRestore, X, AlertTriangle } from 'lucide-react';
 import { useInventoryController } from '../controllers/useInventoryController';
+import { socket } from '../../../api/socket';
 import NewItemModal from './NewItemModal';
 import ItemDetailsModal from './ItemDetailsModal';
 
@@ -78,7 +79,8 @@ export default function InventoryPage() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedItem, setSelectedItem] = useState(null);
+  // 🔥 Guardamos el ID para que el modal siempre reciba el insumo actualizado en tiempo real
+  const [selectedItemId, setSelectedItemId] = useState(null);
   
   const [isFullScreenLoader, setIsFullScreenLoader] = useState(true);
   const [notification, setNotification] = useState(null);
@@ -87,6 +89,18 @@ export default function InventoryPage() {
   const [actionLoadingId, setActionLoadingId] = useState(null);
   
   const dropdownRef = useRef(null);
+  const kardexSyncTimerRef = useRef(null);
+
+  const selectedItem = selectedItemId
+    ? inventory.find((i) => String(i.id) === String(selectedItemId)) || null
+    : null;
+
+  // 🔥 Si otro equipo elimina el insumo que estaba abierto en el modal, cerramos limpio
+  useEffect(() => {
+    if (selectedItemId && !selectedItem && !isLoading) {
+      setSelectedItemId(null);
+    }
+  }, [selectedItemId, selectedItem, isLoading]);
 
   // 🔥 LÍMITE DE FECHA: Calculamos "Hoy" en Chiapas para bloquear el futuro
   const todayForLimit = getMexicoCityDate();
@@ -118,14 +132,53 @@ export default function InventoryPage() {
     if (activeTab === 'kardex') {
       if (timeFilter === 'custom') {
         if (customDates.start && customDates.end) {
-          fetchGlobalKardex(customDates.start, customDates.end);
+          fetchGlobalKardex(customDates.start, customDates.end, false);
         }
       } else {
         const { startDate, endDate } = getDates(timeFilter);
-        fetchGlobalKardex(startDate, endDate);
+        fetchGlobalKardex(startDate, endDate, false);
       }
     }
   }, [activeTab, timeFilter, customDates.start, customDates.end, fetchGlobalKardex]);
+
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL DEL KARDEX GLOBAL (sin loader ni parpadeo)
+  useEffect(() => {
+    if (activeTab !== 'kardex') return;
+
+    const scheduleSilentKardexRefresh = () => {
+      if (kardexSyncTimerRef.current) clearTimeout(kardexSyncTimerRef.current);
+      kardexSyncTimerRef.current = setTimeout(() => {
+        if (timeFilter === 'custom') {
+          if (customDates.start && customDates.end) {
+            fetchGlobalKardex(customDates.start, customDates.end, true);
+          }
+        } else {
+          const { startDate, endDate } = getDates(timeFilter);
+          fetchGlobalKardex(startDate, endDate, true);
+        }
+      }, 150);
+    };
+
+    socket.on('inventory:updated', scheduleSilentKardexRefresh);
+    socket.on('connect', scheduleSilentKardexRefresh);
+
+    return () => {
+      if (kardexSyncTimerRef.current) clearTimeout(kardexSyncTimerRef.current);
+      socket.off('inventory:updated', scheduleSilentKardexRefresh);
+      socket.off('connect', scheduleSilentKardexRefresh);
+    };
+  }, [activeTab, timeFilter, customDates.start, customDates.end, fetchGlobalKardex]);
+
+  // 🔥 Si otro equipo ya anuló el movimiento que teníamos abierto en el modal de anulación, lo cerramos
+  useEffect(() => {
+    if (!cancelModal.isOpen || !cancelModal.txId) return;
+    const stillActive = globalKardex.some(
+      (tx) => String(tx.id) === String(cancelModal.txId) && tx.status !== 'CANCELLED'
+    );
+    if (!stillActive && globalKardex.length > 0) {
+      setCancelModal({ isOpen: false, txId: null, reason: '' });
+    }
+  }, [globalKardex, cancelModal.isOpen, cancelModal.txId]);
 
   const handleConfirmCancel = async () => {
     try {
@@ -135,7 +188,7 @@ export default function InventoryPage() {
         showNotification('Movimiento anulado. El stock ha regresado.', 'success');
         setCancelModal({ isOpen: false, txId: null, reason: '' });
         const { startDate, endDate } = timeFilter === 'custom' ? {startDate: customDates.start, endDate: customDates.end} : getDates(timeFilter);
-        await fetchGlobalKardex(startDate, endDate);
+        await fetchGlobalKardex(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo anular el movimiento', 'error');
       }
@@ -151,7 +204,7 @@ export default function InventoryPage() {
       if (res.success) {
         showNotification('Movimiento restaurado en Kardex.', 'success');
         const { startDate, endDate } = timeFilter === 'custom' ? {startDate: customDates.start, endDate: customDates.end} : getDates(timeFilter);
-        await fetchGlobalKardex(startDate, endDate);
+        await fetchGlobalKardex(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo restaurar el movimiento', 'error');
       }
@@ -330,61 +383,54 @@ export default function InventoryPage() {
                         {!isLoading && filteredInventory.length === 0 ? (
                           <tr><td colSpan="6" className="text-center p-10 text-gray-400 lya:text-lya-text/40 font-medium">No se encontraron insumos.</td></tr>
                         ) : (
-                          <AnimatePresence mode="popLayout">
-                            {filteredInventory.map((item, index) => {
-                              const isLowStock = parseFloat(item.currentStock) <= parseFloat(item.minimumStock);
-                              return (
-                                <motion.tr 
-                                  key={item.id} 
-                                  layout="position" // 🔥 FIX: Estabiliza la tabla al filtrar/modificar
-                                  initial={{ opacity: 0, y: 15 }} 
-                                  animate={{ opacity: 1, y: 0 }}
-                                  exit={{ opacity: 0, scale: 0.95 }} 
-                                  transition={{ duration: 0.2, ease: "easeOut", delay: Math.min(index * 0.02, 0.1) }} // 🔥 FIX: Listado suave
-                                  onClick={() => setSelectedItem(item)}
-                                  className="md:hover:bg-gray-50 dark:md:hover:bg-gray-800/40 lya:hover:bg-lya-bg/50 transition-colors cursor-pointer"
-                                >
-                                  <td className="p-5">
-                                    <div className="font-bold text-base text-gray-800 dark:text-gray-100 lya:text-lya-text line-clamp-2">{item.name}</div>
-                                    <div className="text-xs text-gray-400 lya:text-lya-text/50 font-mono mt-1">{item.sku || 'Sin SKU'}</div>
-                                  </td>
-                                  <td className="p-5">
-                                    <div className="flex justify-center">
-                                      <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-400 lya:text-lya-text px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-colors">
-                                        {item.unit}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="p-5 font-black text-lg text-gray-900 dark:text-white lya:text-lya-text text-right tabular-nums">
-                                    {Number(item.currentStock).toFixed(2)}
-                                  </td>
-                                  <td className="p-5 text-right tabular-nums">
-                                    <span className="text-emerald-600 dark:text-emerald-400 lya:text-lya-primary font-bold">
-                                      ${Number(item.averageCost).toFixed(2)}
+                          filteredInventory.map((item) => {
+                            const isLowStock = parseFloat(item.currentStock) <= parseFloat(item.minimumStock);
+                            return (
+                              <tr 
+                                key={item.id} 
+                                onClick={() => setSelectedItemId(item.id)}
+                                className="md:hover:bg-gray-50 dark:md:hover:bg-gray-800/40 lya:hover:bg-lya-bg/50 transition-colors cursor-pointer"
+                              >
+                                <td className="p-5">
+                                  <div className="font-bold text-base text-gray-800 dark:text-gray-100 lya:text-lya-text line-clamp-2">{item.name}</div>
+                                  <div className="text-xs text-gray-400 lya:text-lya-text/50 font-mono mt-1">{item.sku || 'Sin SKU'}</div>
+                                </td>
+                                <td className="p-5">
+                                  <div className="flex justify-center">
+                                    <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-400 lya:text-lya-text px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider transition-colors">
+                                      {item.unit}
                                     </span>
-                                  </td>
-                                  <td className="p-5 text-right tabular-nums">
-                                    <span className="font-black text-gray-800 dark:text-gray-200 lya:text-lya-text">
-                                      ${(Number(item.currentStock) * Number(item.averageCost)).toFixed(2)}
-                                    </span>
-                                  </td>
-                                  <td className="p-5 text-center">
-                                    <div className="flex justify-center">
-                                      {isLowStock ? (
-                                        <div className="flex items-center justify-center gap-1.5 text-red-600 dark:text-red-400 lya:text-red-500 bg-red-50 dark:bg-red-900/20 lya:bg-red-500/10 px-3 py-1.5 rounded-xl text-xs font-bold border border-red-100 dark:border-red-900/30 lya:border-red-500/20 w-full max-w-[120px] transition-colors">
-                                          <AlertCircle size={14} /> Bajo
-                                        </div>
-                                      ) : (
-                                        <div className="flex items-center justify-center gap-1.5 text-emerald-600 dark:text-emerald-400 lya:text-lya-primary bg-emerald-50 dark:bg-emerald-900/20 lya:bg-lya-primary/10 px-3 py-1.5 rounded-xl text-xs font-bold border border-emerald-100 dark:border-emerald-900/30 lya:border-lya-primary/20 w-full max-w-[120px] transition-colors">
-                                          Óptimo
-                                        </div>
-                                      )}
-                                    </div>
-                                  </td>
-                                </motion.tr>
-                              );
-                            })}
-                          </AnimatePresence>
+                                  </div>
+                                </td>
+                                <td className="p-5 font-black text-lg text-gray-900 dark:text-white lya:text-lya-text text-right tabular-nums">
+                                  {Number(item.currentStock).toFixed(2)}
+                                </td>
+                                <td className="p-5 text-right tabular-nums">
+                                  <span className="text-emerald-600 dark:text-emerald-400 lya:text-lya-primary font-bold">
+                                    ${Number(item.averageCost).toFixed(2)}
+                                  </span>
+                                </td>
+                                <td className="p-5 text-right tabular-nums">
+                                  <span className="font-black text-gray-800 dark:text-gray-200 lya:text-lya-text">
+                                    ${(Number(item.currentStock) * Number(item.averageCost)).toFixed(2)}
+                                  </span>
+                                </td>
+                                <td className="p-5 text-center">
+                                  <div className="flex justify-center">
+                                    {isLowStock ? (
+                                      <div className="flex items-center justify-center gap-1.5 text-red-600 dark:text-red-400 lya:text-red-500 bg-red-50 dark:bg-red-900/20 lya:bg-red-500/10 px-3 py-1.5 rounded-xl text-xs font-bold border border-red-100 dark:border-red-900/30 lya:border-red-500/20 w-full max-w-[120px] transition-colors">
+                                        <AlertCircle size={14} /> Bajo
+                                      </div>
+                                    ) : (
+                                      <div className="flex items-center justify-center gap-1.5 text-emerald-600 dark:text-emerald-400 lya:text-lya-primary bg-emerald-50 dark:bg-emerald-900/20 lya:bg-lya-primary/10 px-3 py-1.5 rounded-xl text-xs font-bold border border-emerald-100 dark:border-emerald-900/30 lya:border-lya-primary/20 w-full max-w-[120px] transition-colors">
+                                        Óptimo
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -665,7 +711,7 @@ export default function InventoryPage() {
           <ItemDetailsModal 
             item={selectedItem}
             isOpen={!!selectedItem}
-            onClose={() => setSelectedItem(null)}
+            onClose={() => setSelectedItemId(null)}
             controller={controller}
             showSuccess={(msg) => showNotification(msg, 'success')}
           />

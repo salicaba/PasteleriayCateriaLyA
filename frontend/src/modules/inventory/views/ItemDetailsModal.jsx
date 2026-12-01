@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, History, ArrowDownToLine, Trash2, AlertTriangle, ArrowRightLeft, MessageSquare, ChevronDown, PackageMinus, PackagePlus, Loader2 } from 'lucide-react';
+import { socket } from '../../../api/socket';
 
 export default function ItemDetailsModal({ item, isOpen, onClose, controller, showSuccess }) {
   const [activeTab, setActiveTab] = useState('history'); 
@@ -18,9 +19,20 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const itemId = item?.id;
+
+  const loadHistory = useCallback(async (silent = false) => {
+    if (!itemId) return;
+    if (!silent) setLoadingHistory(true);
+    const data = await controller.getItemHistory(itemId);
+    setHistory(data);
+    if (!silent) setLoadingHistory(false);
+  }, [controller, itemId]);
+
+  // 🔥 Solo reinicia el formulario al abrir el modal o cambiar a OTRO insumo (no cuando el stock cambia en vivo)
   useEffect(() => {
-    if (isOpen && item) {
-      loadHistory();
+    if (isOpen && itemId) {
+      loadHistory(false);
       setActiveTab('history');
       setQuantity('');
       setUnitCost(''); // 🔥 Siempre arranca vacío para mostrar el 0.00 de ejemplo
@@ -29,14 +41,39 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
       setExpandedTx(null); 
       setShowDeleteConfirm(false);
     }
-  }, [isOpen, item]);
+  }, [isOpen, itemId, loadHistory]);
 
-  const loadHistory = async () => {
-    setLoadingHistory(true);
-    const data = await controller.getItemHistory(item.id);
-    setHistory(data);
-    setLoadingHistory(false);
-  };
+  // 🔥 Sincroniza el historial del insumo en tiempo real sin interrumpir si estás capturando un movimiento
+  useEffect(() => {
+    if (!isOpen || !itemId) return;
+
+    const handleInventoryUpdated = (payload) => {
+      if (payload?.action === 'deleted' && String(payload?.itemId) === String(itemId)) {
+        onClose();
+        return;
+      }
+      const affectsThisItem =
+        !payload?.itemId ||
+        String(payload.itemId) === String(itemId) ||
+        payload?.action === 'reconciliation';
+
+      if (affectsThisItem) {
+        loadHistory(true);
+      }
+    };
+
+    const handleReconnect = () => {
+      loadHistory(true);
+    };
+
+    socket.on('inventory:updated', handleInventoryUpdated);
+    socket.on('connect', handleReconnect);
+
+    return () => {
+      socket.off('inventory:updated', handleInventoryUpdated);
+      socket.off('connect', handleReconnect);
+    };
+  }, [isOpen, itemId, loadHistory, onClose]);
 
   const confirmDelete = async () => {
     setIsDeleting(true);
@@ -68,7 +105,7 @@ export default function ItemDetailsModal({ item, isOpen, onClose, controller, sh
 
     if (res.success) {
       if (showSuccess) showSuccess(`Movimiento (${type === 'IN' ? 'Entrada' : 'Salida'}) registrado con éxito`);
-      await loadHistory();
+      await loadHistory(true);
       setActiveTab('history'); // Te desliza automáticamente de vuelta al Kardex
       setQuantity('');
       setUnitCost('');

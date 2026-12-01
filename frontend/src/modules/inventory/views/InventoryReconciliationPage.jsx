@@ -34,7 +34,7 @@ const ReconciliationLoader = () => (
 );
 
 export const InventoryReconciliationPage = () => {
-  const { inventory, isLoading, loading, fetchInventory, processReconciliation } = useInventoryController();
+  const { inventory, isLoading, loading, processReconciliation } = useInventoryController();
   
   const [searchTerm, setSearchTerm] = useState('');
   const [counts, setCounts] = useState({});
@@ -52,9 +52,21 @@ export const InventoryReconciliationPage = () => {
   const [toastContent, setToastContent] = useState(null);
   const [toastType, setToastType] = useState('success');
 
+  // 🔥 Limpia solo conteos de insumos que fueron eliminados desde otro dispositivo (preserva los demás)
   useEffect(() => {
-    fetchInventory();
-  }, []);
+    if (!inventory || inventory.length === 0) return;
+    const validIds = new Set(inventory.map((i) => String(i.id)));
+    setCounts((prev) => {
+      const keys = Object.keys(prev);
+      const hasRemoved = keys.some((k) => !validIds.has(String(k)));
+      if (!hasRemoved) return prev;
+      const next = {};
+      keys.forEach((k) => {
+        if (validIds.has(String(k))) next[k] = prev[k];
+      });
+      return next;
+    });
+  }, [inventory]);
 
   const showToast = (content, type = 'success') => {
     setToastContent(content);
@@ -247,68 +259,61 @@ export const InventoryReconciliationPage = () => {
               {reconciliationItems.length === 0 ? (
                 <tr><td colSpan="4" className="text-center p-10 text-gray-400 dark:text-gray-500 lya:text-lya-text/60 font-medium transition-colors">No se encontraron insumos.</td></tr>
               ) : (
-                <AnimatePresence mode="popLayout">
-                  {reconciliationItems.map((item, index) => (
-                    <motion.tr 
-                      key={item.id}
-                      layout="position" // 🔥 FIX: Estabiliza la tabla para que no brinque
-                      initial={{ opacity: 0, y: 15 }} 
-                      animate={{ opacity: 1, y: 0 }} 
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={{ duration: 0.2, ease: "easeOut", delay: Math.min(index * 0.02, 0.2) }} // 🔥 FIX: Transición directa sin resorte
-                      className="md:hover:bg-gray-50 dark:md:hover:bg-gray-800/40 lya:md:hover:bg-lya-bg/40 transition-colors"
-                    >
-                      <td className="p-5">
-                        <p className="font-bold text-gray-800 dark:text-gray-100 lya:text-lya-text transition-colors">{item.name}</p>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 lya:text-lya-text/40 font-mono transition-colors">SKU: {item.sku || 'N/A'}</span>
-                      </td>
-                      
-                      <td className="p-5">
-                        <div className="flex items-center justify-end gap-3">
-                          <span className="font-black text-lg text-gray-900 dark:text-white lya:text-lya-text transition-colors tabular-nums">
-                            {parseFloat(item.currentStock).toFixed(2)}
-                          </span>
-                          <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/20 text-gray-600 dark:text-gray-400 lya:text-lya-text/70 px-2 py-1 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-12 text-center shrink-0">
-                            {item.unit}
-                          </span>
-                        </div>
-                      </td>
-                      
-                      <td className="p-5">
-                        <div className="flex items-center justify-end gap-3">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            placeholder="0.00"
-                            value={counts[item.id] !== undefined ? counts[item.id] : ''}
-                            onChange={(e) => handleCountChange(item.id, e.target.value)}
-                            className="w-28 text-right p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/30 focus:outline-none focus:ring-2 focus:ring-blue-500/50 dark:focus:ring-blue-500/50 lya:focus:ring-lya-secondary/40 font-bold transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none tabular-nums"
-                          />
-                          <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/20 text-gray-600 dark:text-gray-400 lya:text-lya-text/70 px-2 py-1 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-12 text-center shrink-0">
-                            {item.unit}
-                          </span>
-                        </div>
-                      </td>
+                reconciliationItems.map((item) => (
+                  <tr 
+                    key={item.id}
+                    className="md:hover:bg-gray-50 dark:md:hover:bg-gray-800/40 lya:md:hover:bg-lya-bg/40 transition-colors"
+                  >
+                    <td className="p-5">
+                      <p className="font-bold text-gray-800 dark:text-gray-100 lya:text-lya-text transition-colors">{item.name}</p>
+                      <span className="text-xs text-gray-400 dark:text-gray-500 lya:text-lya-text/40 font-mono transition-colors">SKU: {item.sku || 'N/A'}</span>
+                    </td>
+                    
+                    <td className="p-5">
+                      <div className="flex items-center justify-end gap-3">
+                        <span className="font-black text-lg text-gray-900 dark:text-white lya:text-lya-text transition-colors tabular-nums">
+                          {parseFloat(item.currentStock).toFixed(2)}
+                        </span>
+                        <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/20 text-gray-600 dark:text-gray-400 lya:text-lya-text/70 px-2 py-1 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-12 text-center shrink-0">
+                          {item.unit}
+                        </span>
+                      </div>
+                    </td>
+                    
+                    <td className="p-5">
+                      <div className="flex items-center justify-end gap-3">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="0.00"
+                          value={counts[item.id] !== undefined ? counts[item.id] : ''}
+                          onChange={(e) => handleCountChange(item.id, e.target.value)}
+                          className="w-28 text-right p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/30 focus:outline-none focus:ring-2 focus:ring-blue-500/50 dark:focus:ring-blue-500/50 lya:focus:ring-lya-secondary/40 font-bold transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none tabular-nums"
+                        />
+                        <span className="bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/20 text-gray-600 dark:text-gray-400 lya:text-lya-text/70 px-2 py-1 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-12 text-center shrink-0">
+                          {item.unit}
+                        </span>
+                      </div>
+                    </td>
 
-                      <td className="p-5 text-right font-medium">
-                        {!item.hasCount ? (
-                          <span className="text-gray-400 dark:text-gray-600 lya:text-lya-text/40 font-bold transition-colors">-</span>
-                        ) : item.difference < 0 ? (
-                          <span className="text-red-500 dark:text-red-400 lya:text-red-500 flex items-center justify-end gap-1 font-bold transition-colors tabular-nums">
-                            <AlertCircle size={16} /> {item.difference.toFixed(2)}
-                          </span>
-                        ) : item.difference > 0 ? (
-                          <span className="text-emerald-500 dark:text-emerald-400 lya:text-lya-secondary flex items-center justify-end gap-1 font-bold transition-colors tabular-nums">
-                            <CheckCircle2 size={16} /> +{item.difference.toFixed(2)}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 dark:text-gray-500 lya:text-lya-text/60 font-bold transition-colors">Exacto</span>
-                        )}
-                      </td>
-                    </motion.tr>
-                  ))}
-                </AnimatePresence>
+                    <td className="p-5 text-right font-medium">
+                      {!item.hasCount ? (
+                        <span className="text-gray-400 dark:text-gray-600 lya:text-lya-text/40 font-bold transition-colors">-</span>
+                      ) : item.difference < 0 ? (
+                        <span className="text-red-500 dark:text-red-400 lya:text-red-500 flex items-center justify-end gap-1 font-bold transition-colors tabular-nums">
+                          <AlertCircle size={16} /> {item.difference.toFixed(2)}
+                        </span>
+                      ) : item.difference > 0 ? (
+                        <span className="text-emerald-500 dark:text-emerald-400 lya:text-lya-secondary flex items-center justify-end gap-1 font-bold transition-colors tabular-nums">
+                          <CheckCircle2 size={16} /> +{item.difference.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400 dark:text-gray-500 lya:text-lya-text/60 font-bold transition-colors">Exacto</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
