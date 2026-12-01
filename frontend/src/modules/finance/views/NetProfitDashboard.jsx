@@ -381,7 +381,7 @@ export const NetProfitDashboard = () => {
             </div>
           </motion.div>
 
-          {/* PASO 3: GASTOS OPERATIVOS (OPEX) */}
+          {/* PASO 3: GASTOS OPERATIVOS (OPEX). */}
           <motion.div variants={itemVariants} className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 md:p-8 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 w-11/12 mx-auto transition-colors">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
               <div>
