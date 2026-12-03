@@ -192,6 +192,15 @@ export const useReportsController = () => {
     const totalOrders = data.totalTransactions > 0 ? data.totalTransactions : 1;
     const ticketPromedio = totalIncome / totalOrders;
 
+    // 🔥 CONCILIACIÓN DE DESCUENTOS GLOBALES POR TICKET (Menú POS)
+    const posGrossTotal = (data.productSales || []).reduce(
+      (acc, curr) => acc + parseFloat(curr.ingreso || 0),
+      0
+    );
+    const ticketDiscountsTotal = parseFloat(data.ticketDiscounts?.total || 0);
+    const ticketDiscountsCount = parseInt(data.ticketDiscounts?.count || 0, 10);
+    const posNetTotal = Math.max(0, posGrossTotal - ticketDiscountsTotal);
+
     const prevIncome = parseFloat(data.previousKpis?.totalIncome || 0);
     const prevOpex = parseFloat(data.previousKpis?.totalOpex || 0);
     const prevMermas = parseFloat(data.previousKpis?.totalMermas || 0);
@@ -215,6 +224,12 @@ export const useReportsController = () => {
       incomeSource, opexData, expenseTransactions, paymentMethods, 
       productSales: data.productSales,
       pasteleriaSales: data.pasteleriaSales,
+      ticketDiscounts: {
+        total: ticketDiscountsTotal,
+        count: ticketDiscountsCount,
+        posGrossTotal,
+        posNetTotal
+      },
       kpis: { totalIncome, totalOpex, totalMermas, netProfit, ticketPromedio },
       trends
     };
@@ -268,14 +283,20 @@ export const useReportsController = () => {
         return colWidths.map(w => ({ wch: w + 5 }));
       };
 
+      const td = chartData.ticketDiscounts || { total: 0, count: 0, posGrossTotal: 0, posNetTotal: 0 };
+
       // 1. HOJA DE RESUMEN
       const resumenData = [
         ['Rango de Fechas', `${format(dateRange.start, 'dd MMM yyyy')} al ${format(dateRange.end, 'dd MMM yyyy')}`],
         [],
         ['Métrica', 'Monto ($)'],
-        ['Ingresos Totales', chartData.kpis.totalIncome],
+        ['Ingresos Totales (Neto Real)', chartData.kpis.totalIncome],
         ['Ticket Promedio', chartData.kpis.ticketPromedio]
       ];
+
+      if (td.total > 0) {
+        resumenData.push([`Descuentos por Ticket Aplicados (${td.count})`, -td.total]);
+      }
 
       if (isFullMonth) {
         resumenData.push(
@@ -322,6 +343,16 @@ export const useReportsController = () => {
         'Cantidad Vendida': p.cantidad,
         'Ingreso Bruto ($)': p.ingreso
       }));
+
+      if (td.total > 0) {
+        productosData.push(
+          { Producto: '', Departamento: '', 'Cantidad Vendida': '', 'Ingreso Bruto ($)': '' },
+          { Producto: 'Venta Bruta del Periodo (Menú POS)', Departamento: 'RESUMEN', 'Cantidad Vendida': '', 'Ingreso Bruto ($)': td.posGrossTotal },
+          { Producto: `Descuentos por Ticket (${td.count})`, Departamento: 'PROMO', 'Cantidad Vendida': '', 'Ingreso Bruto ($)': -td.total },
+          { Producto: 'Ingreso Neto Real (Menú POS)', Departamento: 'TOTAL NETO', 'Cantidad Vendida': '', 'Ingreso Bruto ($)': td.posNetTotal }
+        );
+      }
+
       const wsProductos = XLSX.utils.json_to_sheet(productosData);
       if (productosData.length > 0) wsProductos['!cols'] = getAutoWidths(productosData, Object.keys(productosData[0]));
       XLSX.utils.book_append_sheet(wb, wsProductos, 'Rendimiento Cafetería');
@@ -384,6 +415,7 @@ export const useReportsController = () => {
     if (!chartData.kpis || !dateRange.start || !dateRange.end) return;
     try {
       const doc = new jsPDF();
+      const td = chartData.ticketDiscounts || { total: 0, count: 0, posGrossTotal: 0, posNetTotal: 0 };
       
       doc.setFontSize(18);
       doc.setTextColor(74, 43, 41);
@@ -395,9 +427,16 @@ export const useReportsController = () => {
 
       // --- TABLA 1: KPIs FINANCIEROS ---
       const kpiBody = [
-        ['Ingresos Totales', `$${chartData.kpis.totalIncome.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`],
+        ['Ingresos Totales (Neto Real)', `$${chartData.kpis.totalIncome.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`],
         ['Ticket Promedio', `$${chartData.kpis.ticketPromedio.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`]
       ];
+
+      if (td.total > 0) {
+        kpiBody.push([
+          `Descuentos por Ticket Aplicados (${td.count})`,
+          `-$${td.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`
+        ]);
+      }
 
       if (isFullMonth) {
         kpiBody.push(
@@ -480,7 +519,7 @@ export const useReportsController = () => {
         
         autoTable(doc, {
           startY: finalY + 5,
-          head: [['Producto', 'Depto', 'Unidades', 'Ingreso']],
+          head: [['Producto', 'Depto', 'Unidades', 'Ingreso Bruto']],
           body: processedProducts.map(p => [
             p.name, 
             p.departamento, 
@@ -490,7 +529,27 @@ export const useReportsController = () => {
           theme: 'striped',
           headStyles: { fillColor: [74, 43, 41] } 
         });
-        finalY = doc.lastAutoTable.finalY + 15;
+        finalY = doc.lastAutoTable.finalY + 8;
+
+        // Conciliación de descuentos globales por ticket en PDF
+        if (td.total > 0) {
+          if (finalY > 255) { doc.addPage(); finalY = 20; }
+          autoTable(doc, {
+            startY: finalY,
+            head: [['Conciliación Menú POS (Periodo Completo)', 'Monto']],
+            body: [
+              ['Venta Bruta de Productos', `$${td.posGrossTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`],
+              [`Descuentos por Ticket (${td.count})`, `-$${td.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`],
+              ['Ingreso Neto Real (Menú POS)', `$${td.posNetTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`]
+            ],
+            theme: 'grid',
+            headStyles: { fillColor: [244, 63, 94] },
+            styles: { fontSize: 9 }
+          });
+          finalY = doc.lastAutoTable.finalY + 15;
+        } else {
+          finalY += 7;
+        }
       }
 
       // --- TABLA 5: PRODUCTOS PASTELERÍA ---

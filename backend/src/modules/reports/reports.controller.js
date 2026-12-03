@@ -128,6 +128,56 @@ export const getDashboardData = async (req, res) => {
       };
     }).sort((a, b) => b.cantidad - a.cantidad);
 
+    // 3.5 DESCUENTOS GLOBALES POR TICKET (Desde metadata de ítems cobrados, sin duplicar mixtos)
+    const paidOrderItemNotes = await OrderItem.findAll({
+      where: {
+        createdAt: { [Op.between]: [start, end] },
+        status: 'ACTIVE'
+      },
+      include: [{
+        model: Order,
+        as: 'order',
+        attributes: [],
+        where: {
+          status: { [Op.in]: ['PAID', 'CLOSED'] }
+        }
+      }],
+      attributes: ['notes'],
+      raw: true
+    });
+
+    let totalTicketDiscounts = 0;
+    let ticketDiscountsCount = 0;
+
+    paidOrderItemNotes.forEach(row => {
+      if (!row.notes) return;
+      let parsedNotes = row.notes;
+      if (typeof parsedNotes === 'string') {
+        if (!parsedNotes.includes('_isTicketDiscountMeta')) return;
+        try {
+          parsedNotes = JSON.parse(parsedNotes);
+        } catch (e) {
+          return;
+        }
+      }
+      if (!Array.isArray(parsedNotes)) return;
+
+      parsedNotes.forEach(n => {
+        if (n && n._isTicketDiscountMeta) {
+          const amt = parseFloat(n.amount) || 0;
+          if (amt > 0) {
+            totalTicketDiscounts += amt;
+            ticketDiscountsCount += 1;
+          }
+        }
+      });
+    });
+
+    const ticketDiscounts = {
+      total: Number(totalTicketDiscounts.toFixed(2)),
+      count: ticketDiscountsCount
+    };
+
     // 4. Ventas/Rendimiento de Pastelería (Estricto a Pedidos Entregados y su Valor Total)
     const pasteleriaSalesRaw = await PasteleriaOrder.findAll({
       where: { 
@@ -223,6 +273,7 @@ export const getDashboardData = async (req, res) => {
         opexTransactions,
         expenseTransactions,
         productSales,
+        ticketDiscounts,
         pasteleriaSales,
         inventoryStats: inventoryStats, 
         paymentMethods,

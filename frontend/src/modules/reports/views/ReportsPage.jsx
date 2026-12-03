@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Calendar as CalendarIcon, TrendingUp, TrendingDown, DollarSign, 
   PackageMinus, Wallet, PieChart as PieChartIcon, Filter, 
-  FileText, FileSpreadsheet, ChevronDown, Search, Loader2 
+  FileText, FileSpreadsheet, ChevronDown, Search, Loader2, Tag
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
@@ -281,6 +281,7 @@ export const ReportsPage = () => {
 
   const kpis = chartData?.kpis || { totalIncome: 0, netProfit: 0, totalOpex: 0, totalMermas: 0 };
   const trends = chartData?.trends || {};
+  const ticketDiscounts = chartData?.ticketDiscounts || { total: 0, count: 0, posGrossTotal: 0, posNetTotal: 0 };
 
   // 🔥 CONSTANTES Y FORMATEADORES ADENTRO DEL COMPONENTE PRINCIPAL
   const todayForLimit = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -779,6 +780,52 @@ export const ReportsPage = () => {
                 </tbody>
               </table>
             </div>
+
+            {/* 🔥 CONCILIACIÓN DE DESCUENTOS GLOBALES POR TICKET (Solo visible cuando hubo promos por ticket) */}
+            {activeTab === 'CAFETERIA' && ticketDiscounts.total > 0 && (
+              <div className="rounded-2xl border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-gray-50/70 dark:bg-gray-950/40 lya:bg-lya-bg/50 p-4 sm:p-5 transition-colors">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 shrink-0">
+                      <Tag size={18} />
+                    </div>
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-wider text-gray-700 dark:text-gray-200 lya:text-lya-text">
+                        Conciliación de Descuentos por Ticket (Periodo Completo)
+                      </p>
+                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-0.5">
+                        Los descuentos globales por cuenta se muestran aparte para no alterar el ingreso bruto de cada producto.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
+                    <div className="px-4 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-100 dark:border-gray-800 lya:border-lya-border/30">
+                      <span className="block text-[10px] font-black uppercase tracking-wider text-gray-400">Venta Bruta (POS)</span>
+                      <span className="text-sm font-black text-gray-800 dark:text-gray-100 lya:text-lya-text tabular-nums">
+                        ${ticketDiscounts.posGrossTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+
+                    <div className="px-4 py-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-900/20 border border-rose-200/70 dark:border-rose-800/40">
+                      <span className="block text-[10px] font-black uppercase tracking-wider text-rose-500 dark:text-rose-400">
+                        Desc. Ticket ({ticketDiscounts.count})
+                      </span>
+                      <span className="text-sm font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                        -${ticketDiscounts.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+
+                    <div className="px-4 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-900/20 border border-emerald-200/70 dark:border-emerald-800/40">
+                      <span className="block text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Ingreso Neto Real</span>
+                      <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        ${ticketDiscounts.posNetTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
           </div>
         </motion.div>
