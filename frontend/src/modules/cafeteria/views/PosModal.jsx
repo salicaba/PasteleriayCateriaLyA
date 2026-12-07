@@ -1,7 +1,7 @@
 // frontend/src/modules/cafeteria/views/PosModal.jsx
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, X, Search, CheckCircle2, AlertCircle, AlertTriangle, ShoppingBag, ChevronDown, Gift, Sparkles, Layers, Tag, Filter, Receipt, ShieldAlert } from 'lucide-react';
+import { Loader2, X, Search, Check, CheckCircle2, AlertCircle, AlertTriangle, ShoppingBag, ChevronDown, Gift, Sparkles, Layers, Tag, Filter, Receipt, ShieldAlert } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import client from '../../../api/client'; 
@@ -95,7 +95,7 @@ const modalVariants = {
 };
 
 export const PosModal = ({ 
-  isOpen, onClose, mesa, todasLasMesas, onTableRelease, onUpdateTable, 
+  isOpen, onClose, onClosingChange, mesa, todasLasMesas, onTableRelease, onUpdateTable, 
   onUnirMesas, onPagoParcial, inline = false, showToast: externalShowToast 
 }) => {
   
@@ -120,6 +120,8 @@ export const PosModal = ({
   const [isMenuLoaded, setIsMenuLoaded] = useState(false);
   const [showLoaderOverlay, setShowLoaderOverlay] = useState(true);
   const modalOpenTimeRef = useRef(Date.now());
+  const [closingOverlay, setClosingOverlay] = useState(null);
+  const isMountedRef = useRef(true);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [showOpcionesMesa, setShowOpcionesMesa] = useState(false);
@@ -132,6 +134,13 @@ export const PosModal = ({
 
   const lockWhatsAppRef = useRef(false);
   const [localToast, setLocalToast] = useState(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const showToast = (msg, type = 'success') => {
     if (externalShowToast) {
@@ -480,15 +489,81 @@ export const PosModal = ({
     }
   };
 
-  const finalizeTable = async () => { 
-    if (onPagoParcial && total > 0) onPagoParcial(mesa.id, total);
+  const handleBeginClosing = ({ title, message }) => {
+    setClosingOverlay({ status: 'loading', title, message });
+    if (onClosingChange) onClosingChange(true);
+  };
+
+  const handleAbortClosing = () => {
+    setClosingOverlay(null);
+    if (onClosingChange) onClosingChange(false);
+  };
+
+  const finalizeTable = async (options = {}) => {
+    const { skipBackendClose = false, skipOverlayStart = false } = options || {};
+    const shouldShowBlockingOverlay = !isVitrina && !inline;
+
+    if (shouldShowBlockingOverlay && !skipOverlayStart) {
+      handleBeginClosing({
+        title: isLlevar ? 'Finalizando Pedido...' : 'Liberando Mesa...',
+        message: isLlevar
+          ? 'Confirmando cierre del pedido para llevar en el sistema...'
+          : 'Confirmando cierre de cuentas y liberando la mesa...'
+      });
+    }
+
     try {
-      await handleCloseTable(); 
-      if (isVitrina) return; 
-      if (onTableRelease) await Promise.resolve(onTableRelease(mesa.id)); 
-      if (!inline) onClose(); 
+      await handleCloseTable(undefined, { skipBackendClose });
+      if (onTableRelease) await Promise.resolve(onTableRelease(mesa.id));
+
+      if (isVitrina) return;
+
+      if (shouldShowBlockingOverlay) {
+        setClosingOverlay({
+          status: 'confirmed',
+          title: isLlevar ? '¡Pedido Finalizado!' : '¡Mesa Liberada!',
+          message: isLlevar
+            ? 'El pedido se cerró correctamente.'
+            : 'Todas las cuentas cerradas. La mesa quedó libre.'
+        });
+        await new Promise(resolve => setTimeout(resolve, 750));
+      }
+
+      if (onClosingChange) onClosingChange(false);
+      if (!inline && isMountedRef.current) onClose();
     } catch (error) {
       console.error("Error liberando mesa:", error);
+      handleAbortClosing();
+      throw error;
+    }
+  };
+
+  const handleCancelFullOrderSafe = async (motivo) => {
+    const shouldShowBlockingOverlay = !isVitrina && !inline;
+
+    if (shouldShowBlockingOverlay) {
+      handleBeginClosing({
+        title: isLlevar ? 'Cancelando Pedido...' : 'Cancelando Mesa...',
+        message: 'Confirmando cancelación y liberando en el sistema...'
+      });
+    }
+
+    try {
+      await cancelFullOrder(motivo, { skipAutoClose: shouldShowBlockingOverlay });
+
+      if (shouldShowBlockingOverlay) {
+        setClosingOverlay({
+          status: 'confirmed',
+          title: isLlevar ? '¡Pedido Cancelado!' : '¡Mesa Cancelada!',
+          message: 'El cierre se confirmó correctamente.'
+        });
+        await new Promise(resolve => setTimeout(resolve, 750));
+        if (onClosingChange) onClosingChange(false);
+        if (isMountedRef.current) onClose();
+      }
+    } catch (error) {
+      handleAbortClosing();
+      throw error;
     }
   };
 
@@ -535,10 +610,12 @@ export const PosModal = ({
     toggleItemTakeaway, cuentasTelefonos,
     onDeliverAll: deliverAllActiveItems,           
     onCancelItem: cancelItem,                    
-    onCancelFullOrder: cancelFullOrder,
+    onCancelFullOrder: handleCancelFullOrderSafe,
     onCancelAccount: cancelAccountItems,
     nombreCliente: isLlevar ? nombreParaSidebar : null,
     onReleaseAccount: releaseAccount,
+    onBeginClosing: handleBeginClosing,
+    onAbortClosing: handleAbortClosing,
     showToast,
     isProcessing: isProcessingAction
   };
@@ -618,9 +695,10 @@ export const PosModal = ({
 
             {!inline && (
               <motion.button 
-                whileTap={{ scale: 0.95 }}
-                onClick={onClose} 
-                className="p-3 bg-white dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 md:hover:bg-gray-50 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-border/50 rounded-[1.25rem] text-gray-500 dark:text-gray-400 transition-colors shadow-sm shrink-0 outline-none"
+                whileTap={!closingOverlay ? { scale: 0.95 } : {}}
+                disabled={!!closingOverlay}
+                onClick={() => { if (!closingOverlay) onClose(); }} 
+                className="p-3 bg-white dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 md:hover:bg-gray-50 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-border/50 rounded-[1.25rem] text-gray-500 dark:text-gray-400 transition-colors shadow-sm shrink-0 outline-none disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <X size={20} />
               </motion.button>
@@ -1248,6 +1326,50 @@ export const PosModal = ({
           />
         )}
       </AnimatePresence>
+
+      {/* 🔒 PANTALLA DE CARGA Y CONFIRMACIÓN AL CERRAR MESA / ÚLTIMA CUENTA / PARA LLEVAR */}
+      <AnimatePresence>
+        {closingOverlay && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-[10050] bg-gray-900/50 dark:bg-black/70 lya:bg-lya-dark/60 backdrop-blur-md flex flex-col items-center justify-center p-4"
+          >
+            <motion.div
+              key={closingOverlay.status}
+              initial={{ scale: 0.92, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 300, damping: 25 }}
+              className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] p-8 md:p-10 w-full max-w-sm shadow-2xl flex flex-col items-center border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 text-center"
+            >
+              {closingOverlay.status === 'loading' ? (
+                <div className="w-24 h-24 bg-orange-50 dark:bg-orange-500/10 lya:bg-lya-primary/10 text-orange-500 lya:text-lya-primary rounded-full flex items-center justify-center shadow-inner mb-6 border border-orange-100 dark:border-orange-800/30 lya:border-lya-primary/20">
+                  <Loader2 size={44} strokeWidth={2.5} className="animate-spin" />
+                </div>
+              ) : (
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ type: "spring", stiffness: 220, damping: 16 }}
+                  className="w-24 h-24 bg-emerald-50 dark:bg-emerald-500/10 lya:bg-lya-primary/10 text-emerald-500 lya:text-lya-primary rounded-full flex items-center justify-center shadow-inner mb-6 border border-emerald-100 dark:border-emerald-800/30 lya:border-lya-primary/20"
+                >
+                  <Check size={48} strokeWidth={3} />
+                </motion.div>
+              )}
+
+              <h2 className="text-2xl font-black text-gray-900 dark:text-white lya:text-lya-text mb-2 uppercase tracking-tight">
+                {closingOverlay.title}
+              </h2>
+              <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/70 leading-relaxed">
+                {closingOverlay.message}
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>,
     document.body
   ) : null;
@@ -1259,7 +1381,7 @@ export const PosModal = ({
       ) : (
         typeof document !== 'undefined' ? createPortal(
           <div className="fixed inset-0 z-[9980] flex items-end md:items-center justify-center p-0 md:p-4 overflow-hidden">
-            <motion.div variants={backdropVariants} initial="hidden" animate="visible" exit="hidden" onClick={onClose} className="absolute inset-0 bg-gray-900/40 dark:bg-black/60 lya:bg-lya-dark/50 backdrop-blur-sm z-0 transition-colors" />
+            <motion.div variants={backdropVariants} initial="hidden" animate="visible" exit="hidden" onClick={() => { if (!closingOverlay) onClose(); }} className="absolute inset-0 bg-gray-900/40 dark:bg-black/60 lya:bg-lya-dark/50 backdrop-blur-sm z-0 transition-colors" />
             <motion.div variants={modalVariants} initial="hidden" animate="visible" exit="exit" className="relative z-10 w-full h-[100dvh] md:h-[92vh] md:max-w-7xl shadow-2xl md:rounded-[2.5rem] flex flex-col overflow-hidden">
               {posContent}
             </motion.div>

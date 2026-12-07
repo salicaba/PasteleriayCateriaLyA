@@ -48,7 +48,9 @@ export const TicketSidebar = ({
   onDeliverAll, onDeliverAccount, onCancelItem, onCancelFullOrder, onCancelAccount,
   nombreCliente, showToast,
   onReleaseAccount,
-  onMergeAccount
+  onMergeAccount,
+  onBeginClosing,
+  onAbortClosing
 }) => {
   const toast = showToast || (() => {}); 
 
@@ -233,6 +235,7 @@ export const TicketSidebar = ({
   };
 
   const handleCloseTableClick = async () => {
+    if (isClosingTable) return;
     setIsClosingTable(true);
     try {
       if (onCloseTable) await onCloseTable();
@@ -248,31 +251,46 @@ export const TicketSidebar = ({
   };
 
   const handleReleaseAccounts = async (cuentasALiberar) => {
-    setIsReleasing(true); 
+    if (isReleasing) return;
+    setIsReleasing(true);
+
+    const updatedOcultas = Array.from(new Set([...cuentasOcultasEfectivas, ...cuentasALiberar]));
+    const willEmptyTable = physicalActiveCart.every(item => {
+      const c = item.cuenta || 'General';
+      return updatedOcultas.includes(c);
+    });
+
+    if (willEmptyTable && !isVitrina && onBeginClosing) {
+      setShowReleaseModal(false);
+      onBeginClosing({
+        title: 'Liberando Mesa...',
+        message: 'Confirmando el cierre de la última cuenta y liberando la mesa...'
+      });
+    }
 
     try {
+      let anyOrderClosed = false;
       if (onReleaseAccount) {
         for (const acc of cuentasALiberar) {
-          await onReleaseAccount(acc);
+          const res = await onReleaseAccount(acc);
+          if (res?.orderClosed) anyOrderClosed = true;
         }
       }
-
-      const updatedOcultas = [...cuentasOcultas, ...cuentasALiberar];
-      const unhiddenAccounts = physicalActiveCart.filter(item => {
-        const c = item.cuenta || 'General';
-        return !updatedOcultas.includes(c);
-      });
 
       setCuentasOcultas(updatedOcultas);
       setShowReleaseModal(false);
 
-      if (unhiddenAccounts.length === 0 && onCloseTable) {
-        await onCloseTable();
+      if ((willEmptyTable || anyOrderClosed) && onCloseTable) {
+        await onCloseTable({
+          skipBackendClose: anyOrderClosed,
+          skipOverlayStart: willEmptyTable && !isVitrina
+        });
         toast('Todas las cuentas finalizadas. Mesa liberada.', 'success');
       } else {
         toast(`Cuentas liberadas exitosamente en el sistema.`, 'success');
       }
     } catch (error) {
+      if (onAbortClosing) onAbortClosing();
       toast('Error al procesar la liberación en la base de datos', 'error');
     } finally {
       setIsReleasing(false);
@@ -697,7 +715,7 @@ export const TicketSidebar = ({
               </div>
               
               <div className="p-4 border-t border-gray-100 dark:border-gray-800 lya:border-lya-border/30">
-                <motion.button whileTap={{ scale: 0.95 }} onClick={() => setShowReleaseModal(false)} className="w-full py-3 rounded-xl bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text font-bold md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors outline-none touch-manipulation">Cancelar</motion.button>
+                <motion.button whileTap={!isReleasing ? { scale: 0.95 } : {}} disabled={isReleasing} onClick={() => setShowReleaseModal(false)} className="w-full py-3 rounded-xl bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text font-bold md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors outline-none disabled:opacity-50 touch-manipulation">Cancelar</motion.button>
               </div>
 
             </motion.div>

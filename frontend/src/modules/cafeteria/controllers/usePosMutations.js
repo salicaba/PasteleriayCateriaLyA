@@ -807,32 +807,38 @@ export const usePosMutations = ({
     }
   };
 
-  const handleCloseTable = async (onComplete) => {
+  const handleCloseTable = async (onComplete, options = {}) => {
+      const opts = (typeof onComplete === 'object' && onComplete !== null) ? onComplete : options;
+      const cb = typeof onComplete === 'function' ? onComplete : undefined;
+      const { skipBackendClose = false } = opts || {};
+
       if (lockRef.current) return;
       lockRef.current = true;
       setIsProcessing(true);
 
       try {
-        if(activeOrderId) { 
-          await client.put(`/pos/orders/${activeOrderId}/close`); 
-          localStorage.removeItem(`lya_phones_${activeOrderId}`); 
-          localStorage.removeItem(`lya_paid_${activeOrderId}`); 
+        if (activeOrderId) {
+          if (!skipBackendClose) {
+            await client.put(`/pos/orders/${activeOrderId}/close`);
+          }
+          localStorage.removeItem(`lya_phones_${activeOrderId}`);
+          localStorage.removeItem(`lya_paid_${activeOrderId}`);
         }
         if (mesaActual?.id) {
           localStorage.removeItem(`lya_draft_${mesaActual.id}`);
         }
         setCart([]); setActiveOrderId(null); setOrderStatus('OPEN'); setPaidAccounts([]);
-        if(onComplete) onComplete();
-      } catch (error) { throw error; } 
-      finally { 
+        if (cb) cb();
+      } catch (error) { throw error; }
+      finally {
         lockRef.current = false;
-        setIsProcessing(false); 
+        setIsProcessing(false);
       }
   };
 
   // 🔥 LIBERAR CUENTA / SIGUIENTE VENTA EN MOSTRADOR
   const releaseAccount = async (cuentaName) => {
-    if (lockRef.current) return;
+    if (lockRef.current) return { orderClosed: false, remainingCount: 0 };
     lockRef.current = true;
     setIsProcessing(true);
 
@@ -876,6 +882,8 @@ export const usePosMutations = ({
         setOrderStatus('OPEN');
         setPaidAccounts([]);
       }
+
+      return { orderClosed, remainingCount: remainingCart.length };
     } catch (error) {
       throw error;
     } finally {

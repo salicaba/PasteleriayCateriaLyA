@@ -54,7 +54,8 @@ export const MesasPage = () => {
   const [showPapelera, setShowPapelera] = useState(false);
   const [showVendidos, setShowVendidos] = useState(false);
 
-  const wasActiveRef = useRef(false);
+  const wasActiveIdRef = useRef(null);
+  const isClosingPosRef = useRef(false);
 
   // 🚀 CEREBRO DE ESTADO GRANULAR PARA EL MESERO
   useEffect(() => {
@@ -99,6 +100,8 @@ export const MesasPage = () => {
   // 🔥 AUTO-ACTUALIZADOR DE MESA (Escudo contra cierres forzosos)
   useEffect(() => {
     if (selectedMesa && !isLoading) {
+      if (isClosingPosRef.current) return;
+
       const todasLasMesas = [...mesasSalon, ...mesasLlevar];
       
       const mesaActualizada = todasLasMesas.find(m => 
@@ -107,16 +110,17 @@ export const MesasPage = () => {
       );
 
       if (mesaActualizada) {
-        wasActiveRef.current = true;
+        wasActiveIdRef.current = selectedMesa.id;
         if (mesaActualizada.orderId !== selectedMesa.orderId || mesaActualizada.estado !== selectedMesa.estado) {
           setSelectedMesa(mesaActualizada);
         }
-      } else if (wasActiveRef.current) {
+      } else if (wasActiveIdRef.current === selectedMesa.id) {
         setSelectedMesa(null);
-        wasActiveRef.current = false;
+        wasActiveIdRef.current = null;
       }
     } else {
-      wasActiveRef.current = false;
+      wasActiveIdRef.current = null;
+      isClosingPosRef.current = false;
     }
   }, [mesasSalon, mesasLlevar, selectedMesa, isLoading]);
 
@@ -376,8 +380,16 @@ export const MesasPage = () => {
 
           {selectedMesa && (
             <PosModal 
+              key={selectedMesa.id}
               isOpen={!!selectedMesa} 
-              onClose={() => setSelectedMesa(null)} 
+              onClose={() => {
+                isClosingPosRef.current = false;
+                const closingId = selectedMesa.id;
+                setSelectedMesa(prev => (prev?.id === closingId ? null : prev));
+              }}
+              onClosingChange={(closing) => {
+                isClosingPosRef.current = closing;
+              }}
               mesa={selectedMesa} 
               todasLasMesas={mesasSalon}
               onTableRelease={handleLiberarMesa} 

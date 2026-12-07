@@ -259,7 +259,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
   }, [isOpen, mesaId, mesaOrderId, dbItemsString, paidAccountsString, activeOrderId, mesaActual?.status, mutations.isProcessing, isSyncLocked]);
 
   // 🔥 WRAPPERS CON LIMPIEZA EXHAUSTIVA DE LOCALSTORAGE AL CERRAR/LIBERAR
-  const wrappedCancelFullOrder = async (motivo) => {
+  const wrappedCancelFullOrder = async (motivo, options = {}) => {
     await mutations.cancelFullOrder(motivo);
     if (clearEntireCart) clearEntireCart();
     localStorage.removeItem(`lya_draft_${mesaId}`);
@@ -275,8 +275,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     setActiveOrderId(null); 
     setOrderStatus('OPEN');
 
-    if (onTableRelease) onTableRelease(mesaId);
-    if (onClose && !inline) onClose();
+    if (onTableRelease) await Promise.resolve(onTableRelease(mesaId));
+    if (!options?.skipAutoClose && onClose && !inline) onClose();
   };
 
   const wrappedCancelAccountItems = async (cuenta, motivo) => {
@@ -391,7 +391,10 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
   };
 
   // 🔥 LÓGICA REFORZADA PARA "SIGUIENTE VENTA" / CIERRE DE MOSTRADOR
-  const wrappedHandleCloseTable = async (onComplete) => {
+  const wrappedHandleCloseTable = async (onComplete, options = {}) => {
+    const opts = (typeof onComplete === 'object' && onComplete !== null) ? onComplete : options;
+    const cb = typeof onComplete === 'function' ? onComplete : undefined;
+
     if (mesaId) {
       localStorage.removeItem(`lya_draft_${mesaId}`);
     }
@@ -399,12 +402,11 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       localStorage.removeItem(`lya_paid_${activeOrderId}`);
       localStorage.removeItem(`lya_phones_${activeOrderId}`);
     }
-    await mutations.handleCloseTable(onComplete);
+    await mutations.handleCloseTable(cb, opts);
     setCart([]);
     setActiveOrderId(null);
     setOrderStatus('OPEN');
     setPaidAccounts([]);
-    if (onTableRelease) onTableRelease(mesaId);
   };
 
   const cuentasDisponibles = useMemo(() => 
