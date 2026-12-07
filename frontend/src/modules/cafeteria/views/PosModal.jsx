@@ -557,19 +557,9 @@ export const PosModal = ({
   }, [activeTicketPromos, activeAccountPhysicalSubtotal]);
 
   const posContent = (
-    <div className={`relative h-full w-full flex-1 flex flex-col md:flex-row bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 overflow-hidden ${!inline ? 'md:rounded-[2.5rem] shadow-2xl lya:border lya:border-lya-border/40' : 'rounded-[2rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30'}`}>
-      
-      {showLoaderOverlay && (
-        <div
-          className={`absolute inset-0 z-[150] rounded-[inherit] overflow-hidden transition-opacity duration-300 ease-out ${
-            isMenuLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
-          }`}
-        >
-          <MenuLoader title={loaderTitle} subtitle="Cargando el menú más fresco" />
-        </div>
-      )}
+    <div className={`relative isolate h-full w-full flex-1 flex flex-col md:flex-row bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 overflow-hidden ${!inline ? 'md:rounded-[2.5rem] shadow-2xl lya:border lya:border-lya-border/40' : 'rounded-[2rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30'}`}>
 
-      <div className={`flex-1 flex flex-col h-full relative z-0 overflow-hidden ${!isMenuLoaded ? 'invisible pointer-events-none' : 'visible'}`}>
+      <div className={`flex-1 flex flex-col h-full relative z-0 overflow-hidden ${!isMenuLoaded ? 'pointer-events-none' : ''}`}>
         <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-5 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 sticky top-0 z-20 shadow-sm transition-colors shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3 mb-4">
             <div className="relative flex-1 min-w-0">
@@ -765,7 +755,7 @@ export const PosModal = ({
         </div>
       </div>
 
-      <div className={`hidden md:flex w-96 border-l border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-white dark:bg-gray-900 lya:bg-lya-surface h-full shadow-2xl z-20 flex-col transition-colors shrink-0 overflow-hidden ${!isMenuLoaded ? 'invisible pointer-events-none' : 'visible'}`}>
+      <div className={`hidden md:flex w-96 border-l border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-white dark:bg-gray-900 lya:bg-lya-surface h-full shadow-2xl z-20 flex-col transition-colors shrink-0 overflow-hidden ${!isMenuLoaded ? 'pointer-events-none' : ''}`}>
         <div className="p-5 bg-orange-50/50 dark:bg-orange-900/10 lya:bg-lya-primary/5 border-b border-orange-100 dark:border-orange-900/30 lya:border-lya-primary/20 flex justify-between items-start transition-colors shrink-0">
            <div>
               <HeaderTitle />
@@ -779,7 +769,7 @@ export const PosModal = ({
         </div>
       </div>
 
-      <div className={`md:hidden absolute bottom-6 inset-x-0 flex justify-center z-30 pointer-events-none px-4 ${!isMenuLoaded ? 'invisible' : 'visible'}`}>
+      <div className="md:hidden absolute bottom-6 inset-x-0 flex justify-center z-30 pointer-events-none px-4">
         <motion.button
           whileTap={{ scale: 0.95 }}
           onClick={() => setIsMobileCartOpen(true)}
@@ -830,6 +820,16 @@ export const PosModal = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {showLoaderOverlay && (
+        <div
+          className={`absolute inset-0 z-[150] rounded-[inherit] overflow-hidden isolate will-change-[opacity] [transform:translate3d(0,0,0)] transition-opacity duration-300 ease-out ${
+            isMenuLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <MenuLoader title={loaderTitle} subtitle="Cargando el menú más fresco" />
+        </div>
+      )}
 
     </div>
   );
