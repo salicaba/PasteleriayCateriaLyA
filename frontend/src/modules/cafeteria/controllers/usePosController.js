@@ -464,6 +464,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     
     orderStatus,
     isSuccess: mutations.isSuccess, 
+    kitchenSendState: mutations.kitchenSendState,
     isProcessing: mutations.isProcessing,
     simulateKitchenSend: mutations.simulateKitchenSend,
     moveItemToCuenta: mutations.moveItemToCuenta,

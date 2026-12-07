@@ -26,10 +26,11 @@ export const usePosMutations = ({
   checkAndExecuteMove,
   checkAndExecuteMerge
 }) => {
-  const [isSuccess, setIsSuccess] = useState(false);
+  const [kitchenSendState, setKitchenSendState] = useState(null); // null | 'sending' | 'success'
   const [isProcessing, setIsProcessing] = useState(false); 
   
   const lockRef = useRef(false);
+  const isSuccess = kitchenSendState === 'success';
 
   const getAccountTicketDiscount = (cuentaTarget) => {
     const discountItem = cart.find(
@@ -131,7 +132,7 @@ export const usePosMutations = ({
         if (lockRef.current) return activeOrderId;
         lockRef.current = true;
         setIsProcessing(true);
-        setIsSuccess(true);
+        setKitchenSendState('sending');
     }
     
     try {
@@ -191,16 +192,16 @@ export const usePosMutations = ({
       }
       
       if (!preventUnlock) {
-          setTimeout(() => { 
-            setIsSuccess(false); 
-            if (onComplete) onComplete(); 
-          }, 1500);
+          setKitchenSendState('success');
+          await new Promise(resolve => setTimeout(resolve, 1150));
+          setKitchenSendState(null);
+          if (onComplete) onComplete();
       }
 
       return orderId;
 
     } catch (error) { 
-        if (!preventUnlock) setIsSuccess(false); 
+        if (!preventUnlock) setKitchenSendState(null); 
         console.error("Error al enviar a cocina:", error);
         throw error;
     } finally {
@@ -898,7 +899,7 @@ export const usePosMutations = ({
   };
 
   return {
-    isSuccess, isProcessing,
+    isSuccess, kitchenSendState, isProcessing,
     simulateKitchenSend, moveItemToCuenta, mergeAccountToCuenta, toggleDeliveredStatus, deliverAllActiveItems,
     cancelItem, cancelAccountItems, cancelFullOrder, payCuenta, handleCheckout, handleCloseTable, handlePrintTicket,
     validateAllDelivered, releaseAccount
