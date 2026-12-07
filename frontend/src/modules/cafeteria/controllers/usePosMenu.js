@@ -7,6 +7,7 @@ export const usePosMenu = (isVitrina) => {
   const [dbProducts, setDbProducts] = useState([]); 
   const [dbCategories, setDbCategories] = useState([]);
   const [activePromotions, setActivePromotions] = useState([]); 
+  const [isMenuReady, setIsMenuReady] = useState(false);
   const [filtroTexto, setFiltroTexto] = useState('');
   const [categoriaActiva, setCategoriaActiva] = useState('todas');
   const [promoFiltro, setPromoFiltro] = useState(null); // ✨ Estado para filtrar por promoción/color
@@ -58,6 +59,8 @@ export const usePosMenu = (isVitrina) => {
       setDbCategories(finalCats);
     } catch (error) {
       console.error("🔥 Error al cargar menú y promociones en POS", error);
+    } finally {
+      setIsMenuReady(true);
     }
   }, []);
 
@@ -140,6 +143,7 @@ export const usePosMenu = (isVitrina) => {
     dbProducts, 
     dbCategories,
     activePromotions, 
+    isMenuReady,
     filtroTexto, 
     setFiltroTexto,
     categoriaActiva, 

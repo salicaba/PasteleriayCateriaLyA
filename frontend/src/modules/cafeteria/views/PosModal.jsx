@@ -118,6 +118,8 @@ export const PosModal = ({
 
   const nombreCajero = getLoggedUserName();
   const [isMenuLoaded, setIsMenuLoaded] = useState(false);
+  const [showLoaderOverlay, setShowLoaderOverlay] = useState(true);
+  const modalOpenTimeRef = useRef(Date.now());
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [showOpcionesMesa, setShowOpcionesMesa] = useState(false);
@@ -146,7 +148,7 @@ export const PosModal = ({
   const isVitrina = mesa?.zona === 'vitrina' || mesa?.id === 'VITRINA-EXPRESS';
 
   const { 
-    dbProducts, dbCategories, activePromotions, filtroTexto, setFiltroTexto, 
+    dbProducts, dbCategories, activePromotions, isMenuReady, filtroTexto, setFiltroTexto, 
     categoriaActiva, setCategoriaActiva, promoFiltro, setPromoFiltro, filteredProducts 
   } = usePosMenu(isVitrina);
 
@@ -264,17 +266,40 @@ export const PosModal = ({
     return cuentasDisponibles.indexOf(a) - cuentasDisponibles.indexOf(b);
   });
 
+  // Marca el inicio de carga cada vez que se abre el modal
   useEffect(() => {
     if (isOpen) {
-      if (dbCategories && dbCategories.length > 0) {
-        const timer = setTimeout(() => setIsMenuLoaded(true), 800);
-        return () => clearTimeout(timer);
-      } else {
-        const fallback = setTimeout(() => setIsMenuLoaded(true), 2500);
-        return () => clearTimeout(fallback);
-      }
+      modalOpenTimeRef.current = Date.now();
+    } else {
+      setIsMenuLoaded(false);
+      setShowLoaderOverlay(true);
     }
-  }, [isOpen, dbCategories]);
+  }, [isOpen]);
+
+  // Espera a que terminen de cargar productos, categorías y promociones antes de quitar el loader
+  useEffect(() => {
+    if (!isOpen || isMenuLoaded) return;
+
+    if (isMenuReady) {
+      const elapsed = Date.now() - modalOpenTimeRef.current;
+      const remaining = Math.max(80, 650 - elapsed);
+      const timer = setTimeout(() => setIsMenuLoaded(true), remaining);
+      return () => clearTimeout(timer);
+    }
+
+    const fallback = setTimeout(() => setIsMenuLoaded(true), 4500);
+    return () => clearTimeout(fallback);
+  }, [isOpen, isMenuReady, isMenuLoaded]);
+
+  // Desmonta el loader en limpio justo al terminar su desvanecimiento CSS
+  useEffect(() => {
+    if (!isMenuLoaded) {
+      setShowLoaderOverlay(true);
+      return;
+    }
+    const unmountTimer = setTimeout(() => setShowLoaderOverlay(false), 320);
+    return () => clearTimeout(unmountTimer);
+  }, [isMenuLoaded]);
 
   let numeroReal = 'Pedido';
   let nombreParaSidebar = '';
@@ -534,7 +559,15 @@ export const PosModal = ({
   const posContent = (
     <div className={`relative h-full w-full flex-1 flex flex-col md:flex-row bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 overflow-hidden ${!inline ? 'md:rounded-[2.5rem] shadow-2xl lya:border lya:border-lya-border/40' : 'rounded-[2rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30'}`}>
       
-      <MenuLoader title={loaderTitle} subtitle="Cargando el menú más fresco" />
+      {showLoaderOverlay && (
+        <div
+          className={`absolute inset-0 z-[150] rounded-[inherit] overflow-hidden transition-opacity duration-300 ease-out ${
+            isMenuLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <MenuLoader title={loaderTitle} subtitle="Cargando el menú más fresco" />
+        </div>
+      )}
 
       <div className={`flex-1 flex flex-col h-full relative z-0 overflow-hidden ${!isMenuLoaded ? 'invisible pointer-events-none' : 'visible'}`}>
         <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-5 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 sticky top-0 z-20 shadow-sm transition-colors shrink-0">
