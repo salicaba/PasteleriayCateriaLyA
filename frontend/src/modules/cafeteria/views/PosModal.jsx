@@ -534,13 +534,13 @@ export const PosModal = ({
   const posContent = (
     <div className={`relative h-full w-full flex-1 flex flex-col md:flex-row bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 overflow-hidden ${!inline ? 'md:rounded-[2.5rem] shadow-2xl lya:border lya:border-lya-border/40' : 'rounded-[2rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30'}`}>
       
-      <AnimatePresence>
+      <AnimatePresence initial={false}>
         {!isMenuLoaded && (
           <motion.div
-            initial={{ opacity: 0 }}
+            initial={{ opacity: 1 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.3 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25, ease: "easeOut" }}
             className="absolute inset-0 z-[150] rounded-[inherit] overflow-hidden"
           >
             <MenuLoader title={loaderTitle} subtitle="Cargando el menú más fresco" />
@@ -548,7 +548,7 @@ export const PosModal = ({
         )}
       </AnimatePresence>
 
-      <div className="flex-1 flex flex-col h-full relative z-0 overflow-hidden">
+      <div className={`flex-1 flex flex-col h-full relative z-0 overflow-hidden ${!isMenuLoaded ? 'invisible pointer-events-none' : 'visible'}`}>
         <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-5 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 sticky top-0 z-20 shadow-sm transition-colors shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3 mb-4">
             <div className="relative flex-1 min-w-0">
@@ -744,7 +744,7 @@ export const PosModal = ({
         </div>
       </div>
 
-      <div className="hidden md:flex w-96 border-l border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-white dark:bg-gray-900 lya:bg-lya-surface h-full shadow-2xl z-20 flex-col transition-colors shrink-0 overflow-hidden">
+      <div className={`hidden md:flex w-96 border-l border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-white dark:bg-gray-900 lya:bg-lya-surface h-full shadow-2xl z-20 flex-col transition-colors shrink-0 overflow-hidden ${!isMenuLoaded ? 'invisible pointer-events-none' : 'visible'}`}>
         <div className="p-5 bg-orange-50/50 dark:bg-orange-900/10 lya:bg-lya-primary/5 border-b border-orange-100 dark:border-orange-900/30 lya:border-lya-primary/20 flex justify-between items-start transition-colors shrink-0">
            <div>
               <HeaderTitle />
@@ -758,7 +758,7 @@ export const PosModal = ({
         </div>
       </div>
 
-      <div className="md:hidden absolute bottom-6 inset-x-0 flex justify-center z-30 pointer-events-none px-4">
+      <div className={`md:hidden absolute bottom-6 inset-x-0 flex justify-center z-30 pointer-events-none px-4 ${!isMenuLoaded ? 'invisible' : 'visible'}`}>
         <motion.button
           whileTap={{ scale: 0.95 }}
           onClick={() => setIsMobileCartOpen(true)}
