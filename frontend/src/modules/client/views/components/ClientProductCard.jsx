@@ -3,6 +3,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Image as ImageIcon, Flame, Gift, Tag, Lock, Plus, Loader2, Layers } from 'lucide-react';
 import { getProductModifiers } from '../utils/clientMenuUtils';
+import { parseProductOptions } from '../../../../utils/skuBarcodeHelper';
 
 export const PROMO_COLORS = [
   { name: 'Rosa', border: 'border-rose-400/60 dark:border-rose-500/40 lya:border-rose-400/60', badge: 'bg-rose-500 text-white', btn: 'bg-rose-500 text-white shadow-rose-500/30 md:hover:bg-rose-600', text: 'text-rose-500 dark:text-rose-400', bannerBg: 'bg-rose-50 dark:bg-rose-950/40 lya:bg-rose-50/90 border-rose-200 dark:border-rose-800/50 lya:border-rose-300' },
@@ -37,7 +38,6 @@ export default function ClientProductCard({
   isPromoFiltered = false
 }) {
   const hasImage = product.imagen && !product.imagen.includes('default-product');
-  const isCustomizable = getProductModifiers(product).length > 0;
   const isAdding = addingToCartId === product.id;
   
   const isAgotado = product.isAgotado === true || (product.controlarStock === true && product.stock <= 0);
@@ -47,17 +47,20 @@ export default function ClientProductCard({
   
   const showScarcity = !isAgotado && !isLimitReached && product.controlarStock === true && product.stock > 0 && product.stock <= 10;
 
-  let parsedOptions = null;
-  try {
-    if (product.opciones) parsedOptions = typeof product.opciones === 'string' ? JSON.parse(product.opciones) : product.opciones;
-  } catch (e) {}
-  
-  const hasOptions = parsedOptions && (parsedOptions.tamanos?.length > 0 || parsedOptions.leches?.length > 0 || parsedOptions.extras?.length > 0);
+  const parsedOptions = useMemo(() => parseProductOptions(product), [product]);
+  const hasOptions =
+    parsedOptions.tamanos.length > 0 ||
+    parsedOptions.leches.length > 0 ||
+    parsedOptions.extras.length > 0;
+
+  // Blindaje: solo es personalizable si realmente tiene tamaños, leches o extras configurados
+  const isCustomizable = hasOptions && getProductModifiers(product).length > 0;
+
   const baseOriginal = Number(product.precioBase || product.precio || 0);
   let finalPriceWithDefaults = baseOriginal;
   let defaultMods = null;
 
-  if (hasOptions) {
+  if (isCustomizable) {
     const isPlaceholderTamano = parsedOptions.defaults?.tamano && parsedOptions.defaults.tamano.toLowerCase().includes('elegir');
     const requiresSizeSelection = parsedOptions.tamanos?.length > 0 && (!parsedOptions.defaults?.tamano || isPlaceholderTamano);
 
@@ -238,7 +241,7 @@ export default function ClientProductCard({
                 triggerNotification(`Límite en carrito: Solo hay ${product.stock} en stock.`, 'warning');
                 return;
               }
-              if (defaultMods === 'REQUIRE_MODAL') {
+              if (isCustomizable && defaultMods === 'REQUIRE_MODAL') {
                 setSelectedProduct(product);
               } else {
                 handleAddDirectly(product, defaultMods, e); 

@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Plus, Loader2, Lock, Flame, Tag, Layers } from 'lucide-react';
+import { parseProductOptions } from '../../../utils/skuBarcodeHelper';
 
 export const PROMO_COLORS = [
   { name: 'Rosa', border: 'border-rose-400/60 dark:border-rose-500/30', shadowHover: 'md:hover:shadow-[0_10px_30px_rgba(244,63,94,0.2)]', badge: 'bg-rose-500 text-white', btn: 'bg-rose-500 text-white shadow-rose-500/30 md:hover:bg-rose-600', text: 'text-rose-600 dark:text-rose-400', bannerBg: 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/50' },
@@ -42,16 +43,12 @@ export const ProductCard = ({
   
   const imageUrl = product.image || product.imagen || product.imageUrl;
 
-  const parsedOptions = useMemo(() => {
-    try {
-      if (!product.opciones) return null;
-      return typeof product.opciones === 'string' ? JSON.parse(product.opciones) : product.opciones;
-    } catch (e) {
-      return null;
-    }
-  }, [product.opciones]);
+  const parsedOptions = useMemo(() => parseProductOptions(product), [product]);
 
-  const hasOptions = parsedOptions && (parsedOptions.tamanos?.length > 0 || parsedOptions.leches?.length > 0 || parsedOptions.extras?.length > 0);
+  const hasOptions =
+    parsedOptions.tamanos.length > 0 ||
+    parsedOptions.leches.length > 0 ||
+    parsedOptions.extras.length > 0;
 
   const autoDefaults = useMemo(() => {
     if (!hasOptions) return null;
@@ -188,7 +185,7 @@ export const ProductCard = ({
   }, [activePromo, discountPercent, realBasePrice]);
 
   const handleQuickAddClick = async (e) => {
-    e.stopPropagation(); 
+    if (e) e.stopPropagation(); 
     if (isAgotado || isAdding || isLocked) return;
     
     if (isLimitReached) {
@@ -244,10 +241,15 @@ export const ProductCard = ({
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ duration: 0.22, delay: staggerDelay, ease: [0.22, 1, 0.36, 1] }}
       whileTap={!isAgotado && !isLocked && !isLimitReached ? { scale: 0.96 } : {}}
-      onClick={() => {
+      onClick={(e) => {
         if (isAgotado || isLocked) return;
         if (isLimitReached) {
           if (onLimitReached) onLimitReached(product.stock);
+          return;
+        }
+        // 🔥 Si el producto NO tiene opciones personalizables, agrega directo sin abrir modal
+        if (!hasOptions) {
+          handleQuickAddClick(e);
           return;
         }
         if (onClick) onClick(product);

@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ReceiptText, Loader2, CheckCircle2, AlertTriangle, Clock, Gift, Sparkles, Layers, Tag, X, Filter, Receipt, ShieldAlert } from 'lucide-react';
 import clsx from 'clsx';
-import logoLyA from '../../../assets/logo.jpeg'; 
+import logoLya from '../../../assets/logo.jpeg'; 
 
 import ClientProductModal from './components/ClientProductModal';
 import ClientCheckoutModal from './components/ClientCheckoutModal';
@@ -17,6 +17,7 @@ import ClientHeader from './components/ClientHeader';
 import ClientProductCard, { getPromoColor } from './components/ClientProductCard';
 
 import { useClientMenuController } from '../controllers/useClientMenuController';
+import { hasProductOptions } from '../../../utils/skuBarcodeHelper';
 
 const getPromoRuleDescription = (promo) => {
   if (!promo) return '';
@@ -185,6 +186,12 @@ export default function ClientMenu(props) {
     }
   };
 
+  const handleSelectCustomizableProduct = (prod) => {
+    if (prod && hasProductOptions(prod)) {
+      ctrl.setSelectedProduct(prod);
+    }
+  };
+
   // 1. Pantalla de Carga
   if (ctrl.isLoading) {
     return (
@@ -193,7 +200,7 @@ export default function ClientMenu(props) {
           <div className="absolute inset-0 rounded-full border-[6px] border-gray-200 dark:border-gray-800 lya:border-[#EADCC9]" />
           <div className="absolute inset-0 rounded-full border-[6px] border-orange-500 dark:border-orange-600 lya:border-[#78350F] border-t-transparent animate-spin" />
           <div className="absolute inset-0 m-2 rounded-full overflow-hidden flex items-center justify-center bg-white shadow-inner">
-            <img src={logoLyA} alt="Logo 𝓛𝔂α" className="w-full h-full object-cover animate-pulse" />
+            <img src={logoLya} alt="Logo Lya" className="w-full h-full object-cover animate-pulse" />
           </div>
         </div>
         <h2 className="text-2xl font-black text-gray-900 dark:text-white lya:text-[#3E2723] tracking-tight mb-2 animate-pulse text-center">
@@ -467,7 +474,7 @@ export default function ClientMenu(props) {
                 getCategoryName={ctrl.getCategoryName}
                 addingToCartId={ctrl.addingToCartId}
                 triggerNotification={ctrl.triggerNotification}
-                setSelectedProduct={ctrl.setSelectedProduct}
+                setSelectedProduct={handleSelectCustomizableProduct}
                 handleAddDirectly={ctrl.handleAddDirectly}
                 getPromoBadge={ctrl.cartUtils.getPromoBadge}
                 activePromotions={allPromotions}
@@ -781,7 +788,7 @@ export default function ClientMenu(props) {
       </AnimatePresence>
 
       <AnimatePresence>
-        {ctrl.selectedProduct && (
+        {ctrl.selectedProduct && hasProductOptions(ctrl.selectedProduct) && (
           <ClientProductModal 
             product={ctrl.selectedProduct} 
             cart={ctrl.cartUtils.cart} 

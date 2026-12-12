@@ -19,7 +19,29 @@ export const adminMenuModel = {
     return response.data;
   },
 
-  // --- CATEGORÍAS (NUEVO) ---
+  // --- SKUs (BASE Y PERSONALIZADOS) ---
+  getProductBySku: async (sku) => {
+    const response = await client.get(`/menu/products/sku/${encodeURIComponent(sku)}`);
+    return response.data;
+  },
+  updateProductSku: async (id, sku) => {
+    const response = await client.patch(`/menu/products/${id}/sku`, { sku });
+    return response.data;
+  },
+  updateProductCustomSkus: async (id, customSkus) => {
+    const response = await client.put(`/menu/products/${id}/custom-skus`, { customSkus });
+    return response.data;
+  },
+  bulkGenerateSkus: async ({ productIds = null, prefix = 'LYA' } = {}) => {
+    const payload = { prefix };
+    if (Array.isArray(productIds) && productIds.length > 0) {
+      payload.productIds = productIds;
+    }
+    const response = await client.post('/menu/products/skus/generate', payload);
+    return response.data;
+  },
+
+  // --- CATEGORÍAS ---
   getCategories: async () => {
     const response = await client.get('/menu/categories');
     return response.data;
@@ -41,13 +63,12 @@ export const adminMenuModel = {
     return response.data;
   },
 
-  // --- OPCIONES GLOBALES (NUEVO) ---
+  // --- OPCIONES GLOBALES ---
   getGlobalOptions: async () => {
     const response = await client.get('/menu/options');
     return response.data;
   },
   createGlobalOption: async (data) => {
-    // data espera { tipo, nombre, precioAdicional }
     const response = await client.post('/menu/options', data);
     return response.data;
   },
@@ -55,8 +76,6 @@ export const adminMenuModel = {
     const response = await client.delete(`/menu/options/${id}`);
     return response.data;
   },
-  
-  // 🔥 NUEVO: Función para reordenar las opciones globales mediante Drag & Drop
   reorderGlobalOptions: async (items) => {
     const response = await client.put('/menu/options/reorder', { items });
     return response.data;

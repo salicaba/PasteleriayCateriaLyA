@@ -8,6 +8,16 @@ const Product = sequelize.define('Product', {
     defaultValue: DataTypes.UUIDV4,
     primaryKey: true,
   },
+  sku: {
+    type: DataTypes.STRING(64),
+    allowNull: true,
+    defaultValue: null,
+  },
+  customSkus: {
+    type: DataTypes.JSON,
+    allowNull: true,
+    defaultValue: [],
+  },
   name: {
     type: DataTypes.STRING,
     allowNull: false,

@@ -5,6 +5,7 @@ import sequelize from './config/database.js';
 import { setupAssociations } from './config/associations.js'; 
 import { initSocket } from './config/socket.js'; 
 
+import Product from './modules/menu/Product.model.js';
 import GlobalOption from './modules/menu/GlobalOption.model.js'; 
 import './modules/settings/BusinessConfig.model.js';
 import './modules/users/User.model.js'; 
@@ -39,6 +40,20 @@ async function startServer() {
     // 3. Sincronizar esquemas (Bloquea hasta que termine)
     console.log('⏳ Sincronizando esquemas con la nube...');
     await sequelize.sync({ alter: true });
+
+    // 🔥 ÍNDICE ÚNICO PARCIAL PARA SKU (solo productos activos y con SKU no vacío)
+    try {
+      const rawTable = Product.getTableName();
+      const tableName = typeof rawTable === 'string' ? rawTable : rawTable.tableName;
+      await sequelize.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS products_active_sku_unique_idx
+        ON "${tableName}" (UPPER(TRIM(sku)))
+        WHERE sku IS NOT NULL AND TRIM(sku) <> '' AND "isActive" = true;
+      `);
+      console.log('🏷️ Índice único de SKU verificado correctamente.');
+    } catch (err) {
+      console.warn('⚠️ Aviso al verificar índice de SKU:', err.message);
+    }
     
     console.log('✅ Base de datos lista y actualizada en Supabase.');
 

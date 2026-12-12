@@ -1,8 +1,8 @@
 // src/modules/admin/views/ProductFormModal.jsx
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Cropper from 'react-easy-crop';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Upload, RotateCw, Package, Folder, Settings2, CheckCircle2, Star, Store, ChefHat, Loader2, AlertCircle, AlertTriangle } from 'lucide-react';
+import { X, Upload, RotateCw, Package, Folder, Settings2, CheckCircle2, Star, Store, ChefHat, Loader2, AlertCircle, AlertTriangle, ScanBarcode } from 'lucide-react';
 import clsx from 'clsx';
 
 const createImage = (url) => new Promise((resolve, reject) => {
@@ -40,10 +40,10 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
   const normalizeOptions = (ops) => {
     let parsedOps = ops;
     if (typeof parsedOps === 'string') {
-        try { parsedOps = JSON.parse(parsedOps); } catch (e) { parsedOps = {}; }
+      try { parsedOps = JSON.parse(parsedOps); } catch (e) { parsedOps = {}; }
     }
     if (typeof parsedOps === 'string') {
-        try { parsedOps = JSON.parse(parsedOps); } catch (e) { parsedOps = {}; }
+      try { parsedOps = JSON.parse(parsedOps); } catch (e) { parsedOps = {}; }
     }
     
     if (!parsedOps) parsedOps = {};
@@ -56,9 +56,8 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
     ['tamanos', 'leches', 'extras'].forEach(tipo => {
       if (parsedOps[tipo] && Array.isArray(parsedOps[tipo])) {
         result[tipo] = parsedOps[tipo].map(item => {
-           if (typeof item === 'string') return { nombre: item, precioAdicional: '' };
-           // 🔥 FIX: Convertimos a Number seguro, para que los "0.00" que vengan de BDD se limpien a ''
-           return { ...item, precioAdicional: Number(item.precioAdicional) === 0 ? '' : item.precioAdicional };
+          if (typeof item === 'string') return { nombre: item, precioAdicional: '' };
+          return { ...item, precioAdicional: Number(item.precioAdicional) === 0 ? '' : item.precioAdicional };
         });
       }
     });
@@ -68,11 +67,10 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
   const [formData, setFormData] = useState({
     id: initialData?.id || undefined,
     name: initialData?.name || initialData?.nombre || '',
-    // 🔥 FIX: Limpiamos los ceros también del precio base al editar
+    sku: initialData?.sku || '',
     basePrice: initialData ? (Number(initialData.basePrice ?? initialData.precioBase) === 0 ? '' : (initialData.basePrice ?? initialData.precioBase ?? '')) : '',
     categoryId: initialData?.categoryId || (categories.length > 0 ? categories[0].id : ''),
     controlarStock: initialData?.controlarStock || false,
-    // 🔥 FIX: Limpiamos los ceros también del stock
     stockQuantity: initialData ? (Number(initialData.stockQuantity ?? initialData.stock) === 0 ? '' : (initialData.stockQuantity ?? initialData.stock ?? '')) : '',
     imageUrl: initialData?.imageUrl || initialData?.image || null,
     isActive: initialData?.isActive !== undefined ? initialData.isActive : (initialData?.disponible !== undefined ? initialData.disponible : true),
@@ -91,11 +89,22 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
   const [isCropping, setIsCropping] = useState(false);
 
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const showToast = (message, type = 'error') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const toggleOption = (tipo, globalOpt) => {
     const current = formData.opciones[tipo];
@@ -107,7 +116,6 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
     } else {
       newArray = [...current, { 
         nombre: globalOpt.nombre, 
-        // 🔥 FIX: Evalúa bien los "0.00" del catálogo global
         precioAdicional: Number(globalOpt.precioAdicional) === 0 ? '' : globalOpt.precioAdicional 
       }];
     }
@@ -152,14 +160,16 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
 
     setIsSubmitting(true);
     
-    // 🔥 FIX: Aquí es donde finalmente lo volvemos un número matemático real para la BDD
     const cleanOpts = (arr) => arr.map(opt => ({
       ...opt, 
       precioAdicional: opt.precioAdicional === '' ? 0 : (parseFloat(opt.precioAdicional) || 0)
     }));
 
+    const cleanSku = formData.sku ? formData.sku.trim().toUpperCase() : null;
+
     const finalData = {
       ...formData,
+      sku: cleanSku,
       basePrice: parseFloat(formData.basePrice) || 0,
       stockQuantity: formData.stockQuantity === '' ? 0 : (parseInt(formData.stockQuantity) || 0),
       opciones: {
@@ -190,7 +200,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
 
       <AnimatePresence>
         {toast && (
-          <div className="absolute top-6 left-0 right-0 z-[9999] flex justify-center pointer-events-none px-4">
+          <div className="fixed top-6 inset-x-0 z-[9999] flex justify-center pointer-events-none px-4">
             <motion.div 
               initial={{ opacity: 0, y: -20, scale: 0.9 }} 
               animate={{ opacity: 1, y: 0, scale: 1 }} 
@@ -230,12 +240,12 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
               onCropComplete={(croppedArea, croppedAreaPixels) => setCroppedAreaPixels(croppedAreaPixels)}
             />
             <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex flex-wrap justify-center items-center gap-3 sm:gap-4 bg-black/60 p-3 sm:p-4 rounded-2xl backdrop-blur-md z-10 w-[90%] sm:w-auto">
-              <button onClick={() => setRotation(rotation + 90)} disabled={isCropping} className="text-white p-2 hover:bg-white/10 rounded-full transition-colors disabled:opacity-50"><RotateCw size={20}/></button>
+              <button onClick={() => setRotation(rotation + 90)} disabled={isCropping} className="text-white p-2 md:hover:bg-white/10 rounded-full transition-colors disabled:opacity-50"><RotateCw size={20}/></button>
               <input type="range" value={zoom} min={1} max={3} step={0.1} onChange={(e) => setZoom(e.target.value)} disabled={isCropping} className="w-24 sm:w-32 accent-orange-500 lya:accent-lya-primary" />
               <button 
                 onClick={handleApplyCrop} 
                 disabled={isCropping}
-                className="bg-orange-500 hover:bg-orange-600 lya:bg-lya-primary lya:hover:bg-lya-primary/90 transition-all text-white lya:text-lya-surface px-4 sm:px-6 py-2 rounded-xl font-bold active:scale-95 flex items-center gap-2 disabled:opacity-70 disabled:active:scale-100"
+                className="bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 transition-all text-white lya:text-lya-surface px-4 sm:px-6 py-2 rounded-xl font-bold active:scale-95 flex items-center gap-2 disabled:opacity-70 disabled:active:scale-100"
               >
                 {isCropping ? <><Loader2 size={18} className="animate-spin" /> Procesando...</> : 'Aplicar Recorte'}
               </button>
@@ -245,7 +255,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
           <div className="flex flex-col h-full overflow-hidden">
             <header className="p-5 sm:p-6 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex justify-between items-center bg-white dark:bg-gray-900 lya:bg-lya-surface shrink-0 transition-colors">
               <h2 className="text-xl sm:text-2xl font-black dark:text-white lya:text-lya-text tracking-tight">{initialData ? 'Editar Producto' : 'Nuevo Producto'}</h2>
-              <button onClick={onClose} disabled={isSubmitting} className="p-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 lya:bg-lya-bg lya:hover:bg-lya-border/40 rounded-full transition-colors disabled:opacity-50 active:scale-90">
+              <button onClick={onClose} disabled={isSubmitting} className="p-2 bg-gray-100 dark:bg-gray-800 md:hover:bg-gray-200 dark:md:hover:bg-gray-700 lya:bg-lya-bg lya:md:hover:bg-lya-border/40 rounded-full transition-colors disabled:opacity-50 active:scale-90">
                 <X size={20} className="text-gray-500 dark:text-gray-400 lya:text-lya-text/60" />
               </button>
             </header>
@@ -254,7 +264,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
                 
                 <div className="md:col-span-1">
-                  <div className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 rounded-[2rem] p-6 hover:border-orange-500 lya:hover:border-lya-primary transition-colors bg-gray-50/50 dark:bg-gray-800/30 lya:bg-lya-bg/50 h-full">
+                  <div className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 dark:border-gray-700 lya:border-lya-border/40 rounded-[2rem] p-6 md:hover:border-orange-500 lya:md:hover:border-lya-primary transition-colors bg-gray-50/50 dark:bg-gray-800/30 lya:bg-lya-bg/50 h-full">
                     {formData.imageUrl ? (
                       <img src={formData.imageUrl} className="w-32 h-32 sm:w-40 sm:h-40 object-cover rounded-[1.5rem] mb-4 shadow-md" alt="Product" />
                     ) : (
@@ -262,7 +272,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                         <Upload size={40} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/30" />
                       </div>
                     )}
-                    <label className={`bg-orange-500 hover:bg-orange-600 lya:bg-lya-primary lya:hover:bg-lya-primary/90 text-white lya:text-lya-surface px-5 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md shadow-orange-500/20 lya:shadow-lya-primary/20 w-full text-center transition-all active:scale-95 ${isSubmitting ? 'opacity-50 cursor-not-allowed active:scale-100' : 'cursor-pointer'}`}>
+                    <label className={`bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 text-white lya:text-lya-surface px-5 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md shadow-orange-500/20 lya:shadow-lya-primary/20 w-full text-center transition-all active:scale-95 ${isSubmitting ? 'opacity-50 cursor-not-allowed active:scale-100' : 'cursor-pointer'}`}>
                       Subir Foto
                       <input type="file" className="hidden" disabled={isSubmitting} onChange={onFileChange} accept="image/*" />
                     </label>
@@ -279,6 +289,47 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                       className="w-full p-3 sm:p-4 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 focus:border-orange-500 lya:focus:border-lya-primary rounded-2xl outline-none dark:text-white lya:text-lya-text transition-all font-bold disabled:opacity-60 text-sm sm:text-base"
                       placeholder="Ej: Frappé de Moka"
                     />
+                  </div>
+
+                  {/* 🔥 CAMPO SKU / CÓDIGO DE BARRAS */}
+                  <div>
+                    <div className="flex items-center justify-between ml-1 mb-1">
+                      <label className="text-[10px] sm:text-xs font-black text-gray-400 lya:text-lya-text/50 uppercase tracking-widest flex items-center gap-1.5">
+                        <ScanBarcode size={13} className="text-orange-500 lya:text-lya-primary" />
+                        SKU / Código de Barras (Opcional)
+                      </label>
+                      <span className="text-[10px] font-bold text-gray-400 dark:text-gray-500 lya:text-lya-text/50">
+                        Puedes escanear con la pistola aquí
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <ScanBarcode className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={18} />
+                      <input
+                        type="text"
+                        value={formData.sku}
+                        disabled={isSubmitting}
+                        maxLength={64}
+                        onChange={(e) => setFormData({ ...formData, sku: e.target.value.toUpperCase() })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        placeholder="Ej: LYA-0001 o escanea el código comercial"
+                        className="w-full p-3 sm:p-3.5 pl-11 sm:pl-12 pr-10 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 focus:border-orange-500 lya:focus:border-lya-primary rounded-2xl outline-none dark:text-white lya:text-lya-text transition-all font-mono font-bold tracking-wider uppercase disabled:opacity-60 text-xs sm:text-sm"
+                      />
+                      {formData.sku && !isSubmitting && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, sku: '' })}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors"
+                          title="Limpiar SKU"
+                        >
+                          <X size={15} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -322,7 +373,6 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                       <label className="text-[10px] sm:text-xs font-black text-gray-400 lya:text-lya-text/50 uppercase tracking-widest ml-1 mb-1 block">Precio Base *</label>
                       <div className="relative">
                         <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/50 font-black text-lg">$</span>
-                        {/* 🔥 FIX: Guardamos e.target.value puro en onChange para no borrar decimales */}
                         <input 
                           type="number" step="any" value={formData.basePrice}
                           disabled={isSubmitting}
@@ -343,7 +393,6 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                       {formData.controlarStock && (
                         <div className="relative animate-in fade-in zoom-in duration-200">
                           <Package className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={16} />
-                          {/* 🔥 FIX: Guardamos e.target.value puro en onChange para evitar el "0" inicial */}
                           <input 
                             type="number" value={formData.stockQuantity}
                             disabled={isSubmitting}
@@ -411,7 +460,6 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                                const isSelected = !!selectedOpt;
 
                                const handlePriceChange = (e) => {
-                                 // 🔥 FIX: Guardamos el string directo para no romper decimales (ej: "15.")
                                  const newPrice = e.target.value; 
                                  
                                  setFormData(prev => ({
@@ -432,7 +480,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                                      "flex flex-col p-3 rounded-[1rem] border transition-all overflow-hidden",
                                      isSelected 
                                        ? "border-orange-500 bg-orange-50 dark:bg-orange-500/10 lya:border-lya-primary lya:bg-lya-primary/10 shadow-sm" 
-                                       : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 lya:border-lya-border/40 lya:bg-lya-surface hover:border-orange-300 lya:hover:border-lya-primary/50"
+                                       : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 lya:border-lya-border/40 lya:bg-lya-surface md:hover:border-orange-300 lya:md:hover:border-lya-primary/50"
                                    )}
                                  >
                                    <button
@@ -458,7 +506,6 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                                        <span className="text-[10px] sm:text-xs font-black uppercase tracking-widest text-orange-600 dark:text-orange-400 lya:text-lya-primary opacity-80">Precio extra:</span>
                                        <div className="flex items-center gap-1 relative">
                                          <span className="text-xs font-black text-orange-600 dark:text-orange-400 lya:text-lya-primary opacity-70">+$</span>
-                                         {/* 🔥 FIX: step="any" permite decimales, y el value directo maneja bien los ceros */}
                                          <input 
                                             type="number" min="0" step="any" placeholder="0.00"
                                             disabled={isSubmitting}
@@ -522,7 +569,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                 type="button" 
                 disabled={isSubmitting} 
                 onClick={onClose} 
-                className="flex-1 py-3.5 sm:py-4 font-bold text-xs sm:text-sm text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-800 lya:text-lya-text/60 lya:hover:bg-lya-surface rounded-[1rem] transition-colors disabled:opacity-50 active:scale-95"
+                className="flex-1 py-3.5 sm:py-4 font-bold text-xs sm:text-sm text-gray-500 md:hover:bg-gray-200 dark:md:hover:bg-gray-800 lya:text-lya-text/60 lya:md:hover:bg-lya-surface rounded-[1rem] transition-colors disabled:opacity-50 active:scale-95"
               >
                 Cancelar
               </button>
@@ -533,7 +580,7 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                 className={`flex-[1.5] py-3.5 sm:py-4 text-white lya:text-lya-surface rounded-[1rem] font-black text-xs sm:text-sm shadow-md transition-all transform flex items-center justify-center gap-2 ${
                   isSubmitting 
                     ? 'bg-orange-400 lya:bg-lya-primary/70 cursor-not-allowed shadow-none' 
-                    : 'bg-orange-500 hover:bg-orange-600 lya:bg-lya-primary lya:hover:bg-lya-primary/90 shadow-orange-500/30 lya:shadow-lya-primary/30 active:scale-95 hover:-translate-y-0.5'
+                    : 'bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-primary lya:md:hover:bg-lya-primary/90 shadow-orange-500/30 lya:shadow-lya-primary/30 active:scale-95 md:hover:-translate-y-0.5'
                 }`}
               >
                 {isSubmitting && <Loader2 size={16} className="animate-spin" />}

@@ -1,7 +1,7 @@
 // frontend/src/modules/cafeteria/views/PosModal.jsx
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, X, Search, Check, CheckCircle2, AlertCircle, AlertTriangle, ShoppingBag, ChevronDown, Gift, Sparkles, Layers, Tag, Filter, Receipt, ShieldAlert } from 'lucide-react';
+import { Loader2, X, Search, Check, CheckCircle2, AlertCircle, AlertTriangle, ShoppingBag, ChevronDown, Gift, Sparkles, Layers, Tag, Filter, Receipt, ShieldAlert, ScanBarcode } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import client from '../../../api/client'; 
@@ -16,6 +16,30 @@ import { CheckoutModal } from './CheckoutModal';
 import { OpcionesMesaModal } from './OpcionesMesaModal';
 import { TicketPreviewModal } from './TicketPreviewModal';
 import MenuLoader from '../../../components/animations/MenuLoader';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { decodeScannedSku, hasProductOptions } from '../../../utils/skuBarcodeHelper';
+
+// Pitido sutil de confirmación al escanear con la pistola (totalmente no bloqueante)
+const playScanBeep = (isError = false) => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isError ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(isError ? 260 : 1040, ctx.currentTime);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (isError ? 0.16 : 0.09));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + (isError ? 0.17 : 0.1));
+    setTimeout(() => { ctx.close().catch(() => {}); }, 250);
+  } catch {
+    // Ignoramos si el navegador bloquea audio antes de interacción
+  }
+};
 
 const parseAccountName = (str) => {
   if (!str) return 'General';
@@ -134,22 +158,28 @@ export const PosModal = ({
 
   const lockWhatsAppRef = useRef(false);
   const [localToast, setLocalToast] = useState(null);
+  const localToastTimerRef = useRef(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
     };
   }, []);
 
-  const showToast = (msg, type = 'success') => {
+  const showToast = useCallback((msg, type = 'success') => {
     if (externalShowToast) {
       externalShowToast(msg, type);
     } else {
+      if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
       setLocalToast({ msg, type });
-      setTimeout(() => setLocalToast(null), 3500);
+      localToastTimerRef.current = setTimeout(() => {
+        setLocalToast(null);
+        localToastTimerRef.current = null;
+      }, 3500);
     }
-  };
+  }, [externalShowToast]);
 
   const rawNumeroStr = String(mesa?.numero || mesa?.id || '').trim();
   const esMesaFisica = /^(M|T)?-?\d+$/i.test(rawNumeroStr);
@@ -263,6 +293,135 @@ export const PosModal = ({
       .reduce((sum, i) => sum + ((Number(i.precio) || 0) * (i.qty || 1)), 0);
   }, [activeCart, cuentaActiva]);
 
+  const ticketPromoStatus = useMemo(() => {
+    if (activeTicketPromos.length === 0) return null;
+    const qualifying = [...activeTicketPromos]
+      .reverse()
+      .find(p => activeAccountPhysicalSubtotal >= Number(p.minTicketAmount || p.min_ticket_amount || 0));
+    const nextTarget = activeTicketPromos.find(p => activeAccountPhysicalSubtotal < Number(p.minTicketAmount || p.min_ticket_amount || 0));
+    return { qualifying, nextTarget, primary: nextTarget || qualifying || activeTicketPromos[0] };
+  }, [activeTicketPromos, activeAccountPhysicalSubtotal]);
+
+  // ==========================================
+  // 🔫 MOTOR DE PISTOLA LECTORA DE SKU EN POS
+  // ==========================================
+  const handleProductCardSelect = useCallback((product) => {
+    if (!product) return;
+    if (!hasProductOptions(product)) {
+      addToCart(product);
+      return;
+    }
+    setSelectedProduct(product);
+  }, [addToCart]);
+
+  const handleBarcodeScan = useCallback((rawCode) => {
+    const code = String(rawCode || '').trim();
+    if (!code) return false;
+
+    if (isAccountLocked) {
+      playScanBeep(true);
+      showToast(`La cuenta "${parseAccountName(cuentaActiva)}" ya está pagada/bloqueada.`, 'warning');
+      return true;
+    }
+
+    const decoded = decodeScannedSku(code, allGlobalProducts);
+    if (!decoded || !decoded.product) {
+      playScanBeep(true);
+      showToast(`Código "${code}" no encontrado en el catálogo.`, 'error');
+      return false;
+    }
+
+    const { product } = decoded;
+    const prodName = product.nombre || product.name || 'Producto';
+
+    // Respetar filtro de Mostrador (solo productos que no requieren cocina)
+    if (isVitrina && product.requiereCocina !== false) {
+      playScanBeep(true);
+      showToast(`"${prodName}" requiere cocina y no está habilitado en Mostrador.`, 'warning');
+      return true;
+    }
+
+    // Validar Agotado / Sin stock
+    const isAgotado = product.isAgotado === true || (product.controlarStock === true && (product.stock ?? 0) <= 0);
+    if (isAgotado) {
+      playScanBeep(true);
+      showToast(`"${prodName}" está agotado.`, 'warning');
+      return true;
+    }
+
+    // Validar límite de stock actual en carrito
+    const currentCartQty = activeCart
+      .filter(item => item.id === product.id && !item.enviadoCocina && !item.isAutoPromo)
+      .reduce((acc, item) => acc + (item.qty || 1), 0);
+
+    if (product.controlarStock === true && currentCartQty >= product.stock && product.stock > 0) {
+      playScanBeep(true);
+      showToast(`Límite en carrito: Solo quedan ${product.stock} de "${prodName}".`, 'warning');
+      return true;
+    }
+
+    // Respaldo: solo abrir modal si una etiqueta vieja referencia opciones eliminadas
+    if (decoded.fallbackToModal && hasProductOptions(product)) {
+      playScanBeep(false);
+      setSelectedProduct(product);
+      showToast(
+        decoded.optionsChanged
+          ? `"${prodName}": las opciones cambiaron, confírmalas aquí.`
+          : `Selecciona las opciones de "${prodName}".`,
+        'warning'
+      );
+      return true;
+    }
+
+    // Tanto SKU normal (con opciones por defecto) como SKU personalizado -> DIRECTO AL CARRITO
+    if (decoded.hasOptions) {
+      const detalles = {
+        tamano: decoded.tamano ? decoded.tamano.nombre : 'Estándar',
+        ...(decoded.leche ? { leche: decoded.leche.nombre } : {}),
+        ...(decoded.extras.length > 0 ? { extras: decoded.extras.map((ex) => ex.nombre) } : {}),
+      };
+
+      addToCart({
+        ...product,
+        precioFinal: decoded.finalPrice,
+        detalles,
+      });
+
+      playScanBeep(false);
+      showToast(
+        decoded.summaryText
+          ? `Agregado: ${prodName} (${decoded.summaryText})`
+          : `Agregado: ${prodName}`,
+        'success'
+      );
+      return true;
+    }
+
+    // Producto simple sin opciones -> directo al carrito
+    addToCart(product);
+    playScanBeep(false);
+    showToast(`Agregado: ${prodName}`, 'success');
+    return true;
+  }, [isAccountLocked, cuentaActiva, allGlobalProducts, isVitrina, activeCart, addToCart, showToast]);
+
+  const hasBlockingOverlay = Boolean(
+    selectedProduct ||
+    showCheckout ||
+    showOpcionesMesa ||
+    showPromoGuide ||
+    previewTicketData ||
+    pendingPromoReward ||
+    promoWarning?.isOpen ||
+    closingOverlay ||
+    (isSuccess && !isVitrina) ||
+    paymentSuccessData
+  );
+
+  useBarcodeScanner({
+    enabled: Boolean(isOpen && mesa && isMenuLoaded && !hasBlockingOverlay),
+    onScan: handleBarcodeScan,
+  });
+
   const cleanCuentasDisponibles = cuentasDisponibles.filter(cuenta => {
     const itemsDeCuenta = cart.filter(i => (i.cuenta || 'General') === cuenta);
     if (itemsDeCuenta.length === 0) return true; 
@@ -275,7 +434,6 @@ export const PosModal = ({
     return cuentasDisponibles.indexOf(a) - cuentasDisponibles.indexOf(b);
   });
 
-  // Marca el inicio de carga cada vez que se abre el modal
   useEffect(() => {
     if (isOpen) {
       modalOpenTimeRef.current = Date.now();
@@ -285,7 +443,6 @@ export const PosModal = ({
     }
   }, [isOpen]);
 
-  // Espera a que terminen de cargar productos, categorías y promociones antes de quitar el loader
   useEffect(() => {
     if (!isOpen || isMenuLoaded) return;
 
@@ -300,7 +457,6 @@ export const PosModal = ({
     return () => clearTimeout(fallback);
   }, [isOpen, isMenuReady, isMenuLoaded]);
 
-  // Desmonta el loader en limpio justo al terminar su desvanecimiento CSS
   useEffect(() => {
     if (!isMenuLoaded) {
       setShowLoaderOverlay(true);
@@ -336,7 +492,6 @@ export const PosModal = ({
     setIsProcessingAction(true);
 
     const orderId = mesa?.orderId || mesa?.id;
-    let baseApiUrl = client.defaults.baseURL || 'https://lya-backend-2gay.onrender.com/api';
     const shortId = orderId.split('-')[0];
     let shareLink = `https://pascaf-lya.vercel.app/api/pos/ticket/${shortId}`;
     
@@ -624,15 +779,6 @@ export const PosModal = ({
   const activeFilterColorScheme = promoFiltro ? getPromoColor(promoFiltro.id) : null;
   const isFilteredPromoCombinable = promoFiltro && Array.isArray(promoFiltro.applyToProducts) && promoFiltro.applyToProducts.length > 1;
 
-  const ticketPromoStatus = useMemo(() => {
-    if (activeTicketPromos.length === 0) return null;
-    const qualifying = [...activeTicketPromos]
-      .reverse()
-      .find(p => activeAccountPhysicalSubtotal >= Number(p.minTicketAmount || p.min_ticket_amount || 0));
-    const nextTarget = activeTicketPromos.find(p => activeAccountPhysicalSubtotal < Number(p.minTicketAmount || p.min_ticket_amount || 0));
-    return { qualifying, nextTarget, primary: nextTarget || qualifying || activeTicketPromos[0] };
-  }, [activeTicketPromos, activeAccountPhysicalSubtotal]);
-
   const posContent = (
     <div className={`relative isolate h-full w-full flex-1 flex flex-col md:flex-row bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 overflow-hidden ${!inline ? 'md:rounded-[2.5rem] shadow-2xl lya:border lya:border-lya-border/40' : 'rounded-[2rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30'}`}>
 
@@ -643,14 +789,38 @@ export const PosModal = ({
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" size={18} />
               <input 
                 type="text" 
-                placeholder="Buscar producto..." 
+                placeholder="Buscar producto o escanear SKU..." 
                 value={filtroTexto} 
-                onChange={(e) => setFiltroTexto(e.target.value)} 
-                className="w-full pl-11 pr-4 py-3 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-[1.5rem] text-sm font-bold outline-none focus:ring-4 focus:ring-orange-500/10 lya:focus:ring-lya-secondary/20 border-2 border-transparent focus:border-orange-500 dark:focus:border-orange-500 lya:focus:border-lya-secondary transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40" 
+                onChange={(e) => setFiltroTexto(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filtroTexto.trim()) {
+                    const matched = decodeScannedSku(filtroTexto.trim(), allGlobalProducts);
+                    if (matched) {
+                      e.preventDefault();
+                      handleBarcodeScan(filtroTexto.trim());
+                      setFiltroTexto('');
+                    }
+                  }
+                }}
+                className="w-full pl-11 pr-10 py-3 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-[1.5rem] text-sm font-bold outline-none focus:ring-4 focus:ring-orange-500/10 lya:focus:ring-lya-secondary/20 border-2 border-transparent focus:border-orange-500 dark:focus:border-orange-500 lya:focus:border-lya-secondary transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40" 
               />
+              {filtroTexto ? (
+                <button
+                  type="button"
+                  onClick={() => setFiltroTexto('')}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 rounded-full"
+                >
+                  <X size={16} />
+                </button>
+              ) : (
+                <ScanBarcode
+                  size={17}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-300 dark:text-gray-600 lya:text-lya-text/30 pointer-events-none"
+                  title="Lector de código de barras listo"
+                />
+              )}
             </div>
 
-            {/* ✨ BOTÓN PÍLDORA HOMOLOGADO: ¿CÓMO FUNCIONAN LAS PROMOS? */}
             <motion.button
               type="button"
               whileTap={{ scale: 0.95 }}
@@ -709,7 +879,6 @@ export const PosModal = ({
 
         <div className="flex-1 overflow-y-auto p-5 custom-scrollbar pb-32 md:pb-5 relative flex flex-col">
             
-            {/* ✨ AVISO INTELIGENTE DE PROMO DE DESCUENTO POR TICKET ACTIVA HOY */}
             {ticketPromoStatus && !promoFiltro && (
               <div className="mb-4 shrink-0">
                 <div className="p-3 sm:px-4 sm:py-3 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/30 lya:bg-emerald-50/90 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm">
@@ -748,7 +917,6 @@ export const PosModal = ({
               </div>
             )}
 
-            {/* ✨ CINTILLO DE FILTRO DE PROMOCIÓN ACTIVO */}
             {promoFiltro && activeFilterColorScheme && (
               <motion.div
                 key={`banner-${promoFiltro.id}`}
@@ -792,7 +960,6 @@ export const PosModal = ({
               </motion.div>
             )}
 
-            {/* ✨ CUADRÍCULA CON KEY DINÁMICA */}
             <div
               key={`grid-${categoriaActiva}-${promoFiltro?.id || 'all'}`}
               className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
@@ -811,7 +978,7 @@ export const PosModal = ({
                     isLocked={isAccountLocked}
                     cartQty={currentCartQty} 
                     onLimitReached={(stock) => showToast(`Límite en carrito: Solo quedan ${stock} en stock.`, 'warning')} 
-                    onClick={setSelectedProduct} 
+                    onClick={handleProductCardSelect} 
                     onPromoClick={handleTogglePromoFilter}
                     isPromoFiltered={!!promoFiltro}
                     onQuickAdd={(p, customizations) => {
@@ -915,7 +1082,6 @@ export const PosModal = ({
   const floatingOverlays = typeof document !== 'undefined' ? createPortal(
     <div className="relative z-[9999]">
 
-      {/* ✨ MODAL GUÍA DE PROMOCIONES, REGLAS POR CUENTA Y RUPTURA DE PROMOS */}
       <AnimatePresence>
         {showPromoGuide && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-black/60 dark:bg-black/75 backdrop-blur-sm">
@@ -949,7 +1115,6 @@ export const PosModal = ({
               </div>
 
               <div className="flex-1 overflow-y-auto custom-scrollbar pr-1.5 my-4 pb-2 space-y-5">
-                {/* 1. Los 4 pilares básicos */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-800/60 lya:bg-lya-bg border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex flex-col">
                     <div className="flex items-center gap-2 font-black text-xs text-gray-900 dark:text-white lya:text-lya-text mb-1.5">
@@ -992,7 +1157,6 @@ export const PosModal = ({
                   </div>
                 </div>
 
-                {/* ✨ 2. BLOQUE IMPORTANTE: REGLAS AL UNIR CUENTAS Y CÓMO SE ROMPE UNA PROMOCIÓN */}
                 <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/25 lya:bg-lya-bg border-2 border-amber-200/80 dark:border-amber-800/50 lya:border-lya-border/40 space-y-3">
                   <div className="flex items-center gap-2.5 text-amber-700 dark:text-amber-400 lya:text-lya-primary font-black text-xs sm:text-sm">
                     <ShieldAlert size={18} strokeWidth={2.5} className="shrink-0" />
@@ -1038,7 +1202,6 @@ export const PosModal = ({
                   </div>
                 </div>
 
-                {/* 3. Lista en vivo de promociones activas hoy */}
                 <div>
                   <h4 className="text-xs font-black uppercase tracking-wider text-gray-400 dark:text-gray-500 lya:text-lya-text/50 mb-3 flex items-center gap-2">
                     <Tag size={14} />
@@ -1135,7 +1298,6 @@ export const PosModal = ({
         )}
       </AnimatePresence>
 
-      {/* 🌟 MODAL CÁPSULA: SELECCIÓN DE RECOMPENSA (Adaptado a BOGO y NxM) */}
       <AnimatePresence>
         {pendingPromoReward && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm">
@@ -1214,7 +1376,6 @@ export const PosModal = ({
         )}
       </AnimatePresence>
 
-      {/* 🌟 MODAL CÁPSULA: ALERTA DE RUPTURA DE PROMOCIÓN */}
       <AnimatePresence>
         {promoWarning?.isOpen && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm">
@@ -1327,7 +1488,6 @@ export const PosModal = ({
         )}
       </AnimatePresence>
 
-      {/* 🔒 PANTALLA DE CARGA Y CONFIRMACIÓN AL CERRAR MESA / ÚLTIMA CUENTA / PARA LLEVAR */}
       <AnimatePresence>
         {closingOverlay && (
           <motion.div

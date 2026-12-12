@@ -115,9 +115,12 @@ export const usePosMenu = (isVitrina) => {
   }, []);
 
   const filteredProducts = useMemo(() => {
+    const query = (filtroTexto || '').trim().toLowerCase();
+
     return dbProducts.filter(p => {
-      const productName = p.nombre || p.name || '';
-      const matchText = productName.toLowerCase().includes((filtroTexto || '').toLowerCase());
+      const productName = (p.nombre || p.name || '').toLowerCase();
+      const productSku = String(p.sku || '').toLowerCase();
+      const matchText = !query || productName.includes(query) || productSku.includes(query);
 
       // ✨ Si hay una promoción seleccionada, mostramos todos los productos que participan en ella (sin importar categoría)
       if (promoFiltro) {
