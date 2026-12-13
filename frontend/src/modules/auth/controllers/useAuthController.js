@@ -41,10 +41,12 @@ export const useAuthController = (onLoginCallback) => {
   };
 
   const logout = () => {
-    // 🔥 FIX: Asegurar que se limpien todas las variables críticas, incluyendo la sesión POS
+    // 🔥 FIX: Asegurar que se limpien todas las variables críticas, incluyendo sesión POS y barra lateral
     localStorage.removeItem('lya_token');
     localStorage.removeItem('lya_user');
     localStorage.removeItem('lya_pos_session');
+    localStorage.removeItem('lya_active_tab');
+    localStorage.removeItem('lya_expanded_groups');
   };
 
   return { 

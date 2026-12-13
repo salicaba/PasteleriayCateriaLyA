@@ -45,6 +45,26 @@ const getInitials = (name) => {
   return cleanName.substring(0, 2).toUpperCase();
 };
 
+const getValidSavedSession = () => {
+  const savedSession = localStorage.getItem('lya_pos_session');
+  if (!savedSession) return null;
+
+  try {
+    const parsed = JSON.parse(savedSession);
+    if (parsed?.userData && new Date().getTime() < parsed.expiresAt) {
+      return parsed.userData;
+    }
+  } catch (e) {}
+
+  // Si expiró o está corrupta, limpiamos todo (incluida la barra izquierda)
+  localStorage.removeItem('lya_pos_session');
+  localStorage.removeItem('lya_token');
+  localStorage.removeItem('lya_user');
+  localStorage.removeItem('lya_active_tab');
+  localStorage.removeItem('lya_expanded_groups');
+  return null;
+};
+
 function App() {
   const { isInstallable, promptInstall, isStandalone, needRefresh, updateServiceWorker } = usePWA();
   const navigate = useNavigate();
@@ -85,40 +105,27 @@ function App() {
     }
   }, [isStandalone, navigate]);
 
-  const [user, setUser] = useState(() => {
-    const savedSession = localStorage.getItem('lya_pos_session');
-    if (savedSession) {
-      try {
-        const { userData, expiresAt } = JSON.parse(savedSession);
-        if (new Date().getTime() < expiresAt) {
-          return userData;
-        } else {
-          localStorage.removeItem('lya_pos_session');
-        }
-      } catch (e) {
-        localStorage.removeItem('lya_pos_session');
-      }
-    }
-    return null;
-  });
+  const [user, setUser] = useState(() => getValidSavedSession());
+  const userRef = useRef(user);
+  const isCleaningLogoutRef = useRef(false);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const [activeTab, setActiveTab] = useState(() => {
-    const savedTab = localStorage.getItem('lya_active_tab');
-    if (savedTab) return savedTab;
-    
-    const savedSession = localStorage.getItem('lya_pos_session');
-    if (savedSession) {
-      try {
-        const { userData } = JSON.parse(savedSession);
-        return 'caja';
-      } catch (e) {}
-    }
-    return 'caja'; 
+    if (!localStorage.getItem('lya_pos_session')) return 'caja';
+    return localStorage.getItem('lya_active_tab') || 'caja';
   });
 
   const [expandedGroups, setExpandedGroups] = useState(() => {
-    const savedGroups = localStorage.getItem('lya_expanded_groups');
-    return savedGroups ? JSON.parse(savedGroups) : []; 
+    if (!localStorage.getItem('lya_pos_session')) return [];
+    try {
+      const savedGroups = localStorage.getItem('lya_expanded_groups');
+      return savedGroups ? JSON.parse(savedGroups) : [];
+    } catch (e) {
+      return [];
+    }
   }); 
 
   const [globalScroll, setGlobalScroll] = useState(() => {
@@ -157,12 +164,16 @@ function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('lya_active_tab', activeTab);
-  }, [activeTab]);
+    if (user) {
+      localStorage.setItem('lya_active_tab', activeTab);
+    }
+  }, [activeTab, user]);
 
   useEffect(() => {
-    localStorage.setItem('lya_expanded_groups', JSON.stringify(expandedGroups));
-  }, [expandedGroups]);
+    if (user) {
+      localStorage.setItem('lya_expanded_groups', JSON.stringify(expandedGroups));
+    }
+  }, [expandedGroups, user]);
 
   useEffect(() => {
     localStorage.setItem('lya_global_scroll', JSON.stringify(globalScroll));
@@ -196,46 +207,62 @@ function App() {
       userData,
       expiresAt: expiresAt
     }));
-    
-    setUser(userData);
-    
-    setActiveTab('caja'); 
+
+    // 🔥 Garantiza que la barra izquierda siempre arranque limpia, cerrada y en Caja
     localStorage.setItem('lya_active_tab', 'caja');
+    localStorage.removeItem('lya_expanded_groups');
+    
+    userRef.current = userData;
+    setUser(userData);
+    setActiveTab('caja'); 
+    setExpandedGroups([]);
+    setIsSidebarOpen(false);
+    setShowLogoutModal(false);
   };
 
-  // 🔥 ACTUALIZADO: Notifica al backend para liberar el currentDeviceId al salir
+  // 🔥 ACTUALIZADO: Libera currentDeviceId, evita disparos duplicados y resetea toda la barra lateral
   const performCleanLogout = async (message, isKickout = false) => {
-    const hasToken = localStorage.getItem('lya_token');
-    
-    // Notificamos al backend de forma limpia si hay usuario activo
-    if (user?.id) {
-      try {
-        const deviceId = localStorage.getItem('lyA_deviceId');
-        await client.post('/auth/logout', { userId: user.id, deviceId });
-      } catch (err) {
-        console.error("Error al notificar logout al servidor:", err);
+    const currentUser = userRef.current;
+    if (!currentUser || isCleaningLogoutRef.current) return;
+
+    isCleaningLogoutRef.current = true;
+
+    try {
+      // Notificamos al backend de forma limpia si hay usuario activo
+      if (currentUser?.id) {
+        try {
+          const deviceId = localStorage.getItem('lyA_deviceId');
+          await client.post('/auth/logout', { userId: currentUser.id, deviceId });
+        } catch (err) {
+          console.error("Error al notificar logout al servidor:", err);
+        }
       }
-    }
 
-    localStorage.removeItem('lya_pos_session');
-    localStorage.removeItem('lya_token'); 
-    localStorage.removeItem('lya_user'); 
-    localStorage.removeItem('lya_active_tab'); 
-    localStorage.removeItem('lya_expanded_groups'); 
-    setUser(null);
-    setActiveTab('caja'); 
-    setExpandedGroups([]); 
-    setShowLogoutModal(false); 
+      localStorage.removeItem('lya_pos_session');
+      localStorage.removeItem('lya_token'); 
+      localStorage.removeItem('lya_user'); 
+      localStorage.removeItem('lya_active_tab'); 
+      localStorage.removeItem('lya_expanded_groups'); 
 
-    if (isKickout) {
-      toast(message || "Tu acceso ha sido revocado por el Administrador.", {
-        icon: <div className="bg-red-100 dark:bg-red-900/30 p-1 rounded-full"><AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400" /></div>,
-        style: { background: '#fee2e2', color: '#991b1b', border: '1px solid #f87171' }
-      });
-    } else {
-      toast(message || "Sesión cerrada correctamente.", {
-        icon: <div className="bg-emerald-100 dark:bg-emerald-900/30 p-1 rounded-full"><CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" /></div>,
-      });
+      userRef.current = null;
+      setUser(null);
+      setActiveTab('caja'); 
+      setExpandedGroups([]); 
+      setIsSidebarOpen(false);
+      setShowLogoutModal(false); 
+
+      if (isKickout) {
+        toast(message || "Tu acceso ha sido revocado por el Administrador.", {
+          icon: <div className="bg-red-100 dark:bg-red-900/30 p-1 rounded-full"><AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400" /></div>,
+          style: { background: '#fee2e2', color: '#991b1b', border: '1px solid #f87171' }
+        });
+      } else {
+        toast(message || "Sesión cerrada correctamente.", {
+          icon: <div className="bg-emerald-100 dark:bg-emerald-900/30 p-1 rounded-full"><CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" /></div>,
+        });
+      }
+    } finally {
+      isCleaningLogoutRef.current = false;
     }
   };
 
@@ -248,9 +275,13 @@ function App() {
     const interval = setInterval(() => {
       const savedSession = localStorage.getItem('lya_pos_session');
       if (savedSession) {
-        const { expiresAt } = JSON.parse(savedSession);
-        if (new Date().getTime() >= expiresAt) {
-          performCleanLogout("Tu sesión de 24 horas ha expirado por seguridad. Vuelve a ingresar.", false);
+        try {
+          const { expiresAt } = JSON.parse(savedSession);
+          if (new Date().getTime() >= expiresAt) {
+            performCleanLogout("Tu sesión de 24 horas ha expirado por seguridad. Vuelve a ingresar.", false);
+          }
+        } catch (e) {
+          performCleanLogout("Sesión inválida", false);
         }
       } else {
         performCleanLogout("Sesión no encontrada", false);
