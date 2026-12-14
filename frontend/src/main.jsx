@@ -6,8 +6,9 @@ import './index.css'
 import App from './App.jsx'
 import ClientApp from './modules/client/ClientApp.jsx'
 
-// 🔥 IMPORTAMOS LA NUEVA VISTA DE TRANSFERENCIAS
+// 🔥 IMPORTAMOS LA VISTA DE TRANSFERENCIAS Y EL MENÚ SOLO VISTA
 import { TransferenciasView } from './modules/client/views/TransferenciasView.jsx'
+import { ReadOnlyMenuView } from './modules/client/views/ReadOnlyMenuView.jsx'
 
 // 🔥 1. IMPORTAMOS EL MOTOR DE REGISTRO DEL SERVICE WORKER
 import { registerSW } from 'virtual:pwa-register'
@@ -28,6 +29,9 @@ createRoot(document.getElementById('root')).render(
           <Route path="/" element={<ClientApp key="kiosko" type="kiosko" />} />
           <Route path="/m/:tableId" element={<ClientApp key="mesa" type="mesa" />} />
           <Route path="/llevar" element={<ClientApp key="llevar" type="llevar" />} />
+
+          {/* 📖 RUTA PÚBLICA DE MENÚ SOLO LECTURA (24/7) */}
+          <Route path="/menu" element={<ReadOnlyMenuView />} />
           
           {/* 🚀 RUTA EXCLUSIVA PARA EL CÓDIGO QR DE CUENTAS */}
           <Route path="/transferencias" element={<TransferenciasView />} />
@@ -40,6 +44,9 @@ createRoot(document.getElementById('root')).render(
           <Route path="/m/:tableId" element={<ClientApp key="mesa" type="mesa" />} />
           <Route path="/llevar" element={<ClientApp key="llevar" type="llevar" />} />
           <Route path="/kiosko" element={<ClientApp key="kiosko" type="kiosko" />} />
+
+          {/* 📖 RUTA PÚBLICA DE MENÚ SOLO LECTURA (También en Admin por seguridad) */}
+          <Route path="/menu" element={<ReadOnlyMenuView />} />
           
           {/* 🚀 RUTA EXCLUSIVA PARA EL CÓDIGO QR DE CUENTAS (También en Admin por seguridad) */}
           <Route path="/transferencias" element={<TransferenciasView />} />

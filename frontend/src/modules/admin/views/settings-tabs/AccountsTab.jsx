@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'; // 🚀 IMPORTACIÓN CLAVE PARA CUBRIR
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Landmark, Plus, Trash2, Edit2, Check, Download, 
-  Sliders, Info, MessageCircle, Save, Loader2, QrCode, Maximize, X, Link as LinkIcon 
+  Sliders, Info, MessageCircle, Save, Loader2, QrCode, Maximize, X, Link as LinkIcon, Copy 
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react'; // 🚀 IMPORTACIÓN DEL QR
 import client from '../../../../api/client';
@@ -29,9 +29,11 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   const [printQuantity, setPrintQuantity] = useState(2);
   const [isPrinting, setIsPrinting] = useState(false);
 
-  // 🚀 ESTADOS PARA EL NUEVO QR
+  // 🚀 ESTADOS PARA EL QR Y COPIADO DE ENLACE
   const [previewQR, setPreviewQR] = useState(false);
   const [isPrintingQR, setIsPrintingQR] = useState(false);
+  const [copiedTransferLink, setCopiedTransferLink] = useState(false);
+  const copyTimeoutRef = useRef(null);
 
   // 🔥 Refs para no pisar el input de WhatsApp si el usuario está escribiendo en ese momento
   const isWhatsappFocusedRef = useRef(false);
@@ -41,9 +43,27 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   useEffect(() => { editingIdRef.current = editingId; }, [editingId]);
   useEffect(() => { accountToDeleteRef.current = accountToDelete; }, [accountToDelete]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+    };
+  }, []);
+
   // 🚀 OBTENER DOMINIO PARA EL QR
   const baseUrl = import.meta.env.VITE_CLIENT_URL || window.location.origin;
   const displayBaseUrl = baseUrl.replace(/^https?:\/\//, '');
+
+  const handleCopyTransferLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`${baseUrl}/transferencias`);
+      setCopiedTransferLink(true);
+      showNotification('success', 'Enlace de Transferencias copiado');
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = setTimeout(() => setCopiedTransferLink(false), 2000);
+    } catch (error) {
+      showNotification('error', 'No se pudo copiar el enlace');
+    }
+  };
 
   const setAccountsIfChanged = (incomingAccounts) => {
     if (!Array.isArray(incomingAccounts)) return;
@@ -308,7 +328,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
 
       <div className={`flex-1 w-full relative ${globalScroll ? 'space-y-6' : 'overflow-y-auto custom-scrollbar pr-1 sm:pr-2 pb-4 space-y-6'}`}>
         
-        {/* 🚀 NUEVA CONFIGURACIÓN: GRID PARA WHATSAPP Y QR DE TRANSFERENCIAS */}
+        {/* 🚀 CONFIGURACIÓN: GRID PARA WHATSAPP Y QR DE TRANSFERENCIAS */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           
           {/* Tarjeta de WhatsApp */}
@@ -348,38 +368,63 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
             </div>
           </motion.div>
 
-          {/* 🚀 NUEVA TARJETA: QR DE TRANSFERENCIAS */}
+          {/* 🚀 TARJETA: QR DE TRANSFERENCIAS + COPIAR ENLACE */}
           <motion.div 
             whileHover={{ y: -2, scale: 1.01 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col sm:flex-row items-center gap-6 transition-[background-color,border-color,box-shadow] duration-200"
+            className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-6 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col justify-between gap-4 transition-[background-color,border-color,box-shadow] duration-200"
           >
-            <div className="w-16 h-16 rounded-full bg-orange-500/10 lya:bg-lya-secondary/10 flex items-center justify-center shrink-0">
-                <QrCode size={32} className="text-orange-500 lya:text-lya-secondary" />
+            <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 w-full">
+              <div className="w-16 h-16 rounded-full bg-orange-500/10 lya:bg-lya-secondary/10 flex items-center justify-center shrink-0">
+                  <QrCode size={32} className="text-orange-500 lya:text-lya-secondary" />
+              </div>
+              <div className="flex-1 w-full text-center sm:text-left min-w-0">
+                <h2 className="font-bold text-lg text-gray-900 dark:text-white lya:text-lya-text">Portal de Cuentas QR</h2>
+                <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1.5 text-justify sm:text-left leading-relaxed">
+                  QR Inteligente para que los clientes escaneen y copien directamente los números de cuenta en sus celulares.
+                </p>
+              </div>
+              <div className="w-full sm:w-auto flex items-center justify-center gap-2 shrink-0">
+                <motion.button 
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => setPreviewQR(true)}
+                  className="flex-1 sm:flex-none h-[52px] px-4 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-700 dark:text-gray-200 lya:text-lya-text rounded-2xl font-bold md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors flex items-center justify-center gap-2 outline-none"
+                  title="Pantalla Completa"
+                >
+                  <Maximize size={20} />
+                </motion.button>
+                <motion.button 
+                  whileTap={!isPrintingQR ? { scale: 0.95 } : {}}
+                  onClick={executeDownloadQR} 
+                  disabled={isPrintingQR}
+                  className="flex-1 sm:flex-none h-[52px] px-4 bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-secondary lya:md:hover:bg-lya-secondary/90 text-white rounded-2xl font-bold transition-colors shadow-md shadow-orange-500/30 lya:shadow-lya-secondary/30 flex items-center justify-center gap-2 disabled:opacity-50 outline-none" 
+                  title="Descargar QR en PDF"
+                >
+                  {isPrintingQR ? <Loader2 className="animate-spin w-5 h-5"/> : <Download size={20}/>}
+                </motion.button>
+              </div>
             </div>
-            <div className="flex-1 w-full text-center sm:text-left">
-              <h2 className="font-bold text-lg text-gray-900 dark:text-white lya:text-lya-text">Portal de Cuentas QR</h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-2 text-justify sm:text-left leading-relaxed">
-                QR Inteligente para que los clientes escaneen y copien directamente los números de cuenta en sus celulares.
-              </p>
-            </div>
-            <div className="w-full sm:w-auto flex items-center gap-2">
-              <motion.button 
-                whileTap={{ scale: 0.95 }}
-                onClick={() => setPreviewQR(true)}
-                className="h-[56px] px-5 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-700 dark:text-gray-200 lya:text-lya-text rounded-2xl font-bold md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors flex items-center justify-center gap-2 outline-none"
-                title="Pantalla Completa"
+
+            <div className="p-3 pl-3.5 w-full rounded-2xl flex items-center justify-between gap-2 border shadow-sm transition-colors bg-gray-100 dark:bg-gray-900 lya:bg-lya-bg border-gray-200 dark:border-gray-700 lya:border-lya-border/30">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <LinkIcon className="w-4 h-4 text-gray-500 lya:text-lya-text/50 shrink-0" />
+                <a
+                  href={`${baseUrl}/transferencias`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sm text-gray-700 dark:text-gray-300 lya:text-lya-text/80 truncate font-bold tracking-wide md:hover:text-orange-600 dark:md:hover:text-orange-400 lya:md:hover:text-lya-secondary transition-colors outline-none"
+                >
+                  {displayBaseUrl}/transferencias
+                </a>
+              </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                onClick={handleCopyTransferLink}
+                title="Copiar enlace de Transferencias"
+                className="p-2 rounded-xl bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 text-gray-600 dark:text-gray-300 lya:text-lya-text md:hover:text-orange-600 dark:md:hover:text-orange-400 lya:md:hover:text-lya-secondary transition-colors outline-none shrink-0"
               >
-                <Maximize size={20} />
-              </motion.button>
-              <motion.button 
-                whileTap={!isPrintingQR ? { scale: 0.95 } : {}}
-                onClick={executeDownloadQR} 
-                disabled={isPrintingQR}
-                className="h-[56px] px-5 bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-secondary lya:md:hover:bg-lya-secondary/90 text-white rounded-2xl font-bold transition-colors shadow-md shadow-orange-500/30 lya:shadow-lya-secondary/30 flex items-center justify-center gap-2 disabled:opacity-50 outline-none" 
-                title="Descargar QR en PDF"
-              >
-                {isPrintingQR ? <Loader2 className="animate-spin w-6 h-6"/> : <Download size={20}/>}
+                {copiedTransferLink ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
               </motion.button>
             </div>
           </motion.div>
@@ -619,7 +664,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
             <motion.div 
               key="modal-preview-qr" 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Overlay suave sin parpadeo
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
             >
               <div 
@@ -630,7 +675,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                 initial={{ scale: 0.9, opacity: 0, y: 20 }} 
                 animate={{ scale: 1, opacity: 1, y: 0 }} 
                 exit={{ scale: 0.9, opacity: 0, y: 20 }}
-                transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte (spring)
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 onClick={(e) => e.stopPropagation()} 
                 className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-10 rounded-[3rem] shadow-2xl relative z-10 w-full max-w-[400px] flex flex-col items-center border-2 border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors transform-gpu antialiased"
               >
@@ -646,7 +691,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   Escanear para copiar
                 </div>
                 
-                <h2 className="text-4xl font-black text-gray-900 dark:text-white lya:text-lya-text mb-8 tracking-tighter text-center w-full pr-3">
+                <h2 className="text-4xl font-black text-gray-900 dark:text-white lya:text-lya-text mb-8 tracking-tighter text-center w-full px-2">
                   Cuentas 𝓛𝔂𝓪
                 </h2>
 
@@ -662,7 +707,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
 
                 <div className="w-full bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg p-4 rounded-2xl flex items-center justify-center gap-2 border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 shadow-sm">
                   <LinkIcon className="w-5 h-5 text-gray-500 lya:text-lya-text/50 shrink-0" />
-                  <span className="text-base text-gray-700 dark:text-gray-300 lya:text-lya-text/80 font-black tracking-widest text-center">
+                  <span className="text-base text-gray-700 dark:text-gray-300 lya:text-lya-text/80 font-bold tracking-wide text-center truncate">
                     {displayBaseUrl}/transferencias
                   </span>
                 </div>
@@ -682,7 +727,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
               initial={{ opacity: 0 }} 
               animate={{ opacity: 1 }} 
               exit={{ opacity: 0 }} 
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Overlay suave sin parpadeo
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
             >
               <div 
@@ -693,7 +738,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                 initial={{ scale: 0.9, opacity: 0, y: 20 }} 
                 animate={{ scale: 1, opacity: 1, y: 0 }} 
                 exit={{ scale: 0.9, opacity: 0, y: 20 }} 
-                transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte (spring)
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 onClick={(e) => e.stopPropagation()} 
                 className="relative bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-2xl p-10 w-full max-w-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 text-center transform-gpu antialiased"
               >
@@ -769,7 +814,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
               initial={{ opacity: 0 }} 
               animate={{ opacity: 1 }} 
               exit={{ opacity: 0 }} 
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Overlay suave sin parpadeo
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
             >
               <div 
@@ -780,7 +825,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                 initial={{ scale: 0.9, opacity: 0, y: 20 }} 
                 animate={{ scale: 1, opacity: 1, y: 0 }} 
                 exit={{ scale: 0.9, opacity: 0, y: 20 }} 
-                transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte (spring)
+                transition={{ duration: 0.2, ease: "easeOut" }}
                 onClick={(e) => e.stopPropagation()} 
                 className="relative bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-2xl p-10 w-full max-w-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 text-center transform-gpu antialiased"
               >

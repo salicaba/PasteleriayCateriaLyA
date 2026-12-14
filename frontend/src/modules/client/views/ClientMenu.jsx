@@ -3,13 +3,13 @@ import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ReceiptText, Loader2, CheckCircle2, AlertTriangle, Clock, Gift, Sparkles, Layers, Tag, X, Filter, Receipt, ShieldAlert } from 'lucide-react';
 import clsx from 'clsx';
-import logoLya from '../../../assets/logo.jpeg'; 
 
 import ClientProductModal from './components/ClientProductModal';
 import ClientCheckoutModal from './components/ClientCheckoutModal';
 import ClientSettingsModal from './components/ClientSettingsModal';
 import ClientLogoutModal from './components/ClientLogoutModal';
 import ClientFinalizedOverlay from './components/ClientFinalizedOverlay';
+import ClientLoadingScreen from './components/ClientLoadingScreen';
 import { ClientServiceShield } from './components/ClientServiceShield';
 import ClientOrderSuccess from './ClientOrderSuccess';
 
@@ -192,25 +192,22 @@ export default function ClientMenu(props) {
     }
   };
 
-  // 1. Pantalla de Carga
+  // 1. Pantalla de Carga (Unificada)
   if (ctrl.isLoading) {
     return (
-      <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 lya:bg-[#FAF6F0] backdrop-blur-md transition-opacity duration-300">
-        <div className="relative w-28 h-28 mb-6">
-          <div className="absolute inset-0 rounded-full border-[6px] border-gray-200 dark:border-gray-800 lya:border-[#EADCC9]" />
-          <div className="absolute inset-0 rounded-full border-[6px] border-orange-500 dark:border-orange-600 lya:border-[#78350F] border-t-transparent animate-spin" />
-          <div className="absolute inset-0 m-2 rounded-full overflow-hidden flex items-center justify-center bg-white shadow-inner">
-            <img src={logoLya} alt="Logo Lya" className="w-full h-full object-cover animate-pulse" />
-          </div>
-        </div>
-        <h2 className="text-2xl font-black text-gray-900 dark:text-white lya:text-[#3E2723] tracking-tight mb-2 animate-pulse text-center">
-          {ctrl.isLoggingOut ? "Cerrando sesión..." : (props.type === 'llevar' ? "Preparando menú para llevar..." : "Preparando tu mesa...")}
-        </h2>
-        <p className="text-gray-500 dark:text-gray-400 lya:text-[#7A6353] font-medium text-sm flex items-center gap-2 justify-center">
-          {ctrl.isLoggingOut ? <Loader2 size={16} className="text-orange-500 dark:text-orange-400 lya:text-[#78350F] animate-spin" /> : <CheckCircle2 size={16} className="text-emerald-500 dark:text-emerald-400" />}
-          {ctrl.isLoggingOut ? (props.type === 'llevar' ? "Cerrando orden..." : "Liberando la mesa...") : "Cargando el menú más fresco"}
-        </p>
-      </div>
+      <ClientLoadingScreen
+        title={
+          ctrl.isLoggingOut
+            ? "Cerrando sesión..."
+            : (props.type === 'llevar' ? "Preparando menú para llevar..." : "Preparando tu mesa...")
+        }
+        subtitle={
+          ctrl.isLoggingOut
+            ? (props.type === 'llevar' ? "Cerrando orden..." : "Liberando la mesa...")
+            : "Cargando el menú más fresco"
+        }
+        isLogout={ctrl.isLoggingOut}
+      />
     );
   }
 

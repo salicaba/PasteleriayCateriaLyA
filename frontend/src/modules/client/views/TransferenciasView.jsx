@@ -1,81 +1,19 @@
 // src/modules/client/views/TransferenciasView.jsx
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  Landmark, Copy, Check, MessageCircle, AlertCircle, 
-  Settings, Moon, Sun, Droplet, Type, Maximize, Minimize, X 
+  Landmark, Copy, Check, MessageCircle, AlertCircle, Settings 
 } from 'lucide-react';
 import { socket } from '../../../api/socket.js';
 import client from '../../../api/client';
-
-const THEMES = ['light', 'dark', 'theme-lya'];
-const SIZES = [
-  { label: 'Chica', val: '16px' },
-  { label: 'Mediana', val: '18px' },
-  { label: 'Grande', val: '20px' }
-];
-
-const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName, buttonClassName }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const selected = options.find(o => o.value === value);
-
-  return (
-    <div className={`relative ${containerClassName}`} ref={dropdownRef}>
-      <button 
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors ${buttonClassName}`}
-      >
-        <div className="flex items-center truncate">
-          {Icon && <Icon size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-primary mr-2 shrink-0" />}
-          <span className="truncate">{selected?.label}</span>
-        </div>
-        <ChevronDown size={14} className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
-      </button>
-
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div 
-            initial={{ opacity: 0, y: 5, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 5, scale: 0.95 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className="absolute z-50 top-full mt-2 left-0 min-w-[200px] w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl overflow-hidden py-1"
-          >
-            {options.map((opt) => (
-              <button
-                key={opt.value}
-                onClick={() => {
-                  onChange(opt.value);
-                  setIsOpen(false);
-                }}
-                className={`w-full text-left px-4 py-3 text-sm font-bold transition-colors ${
-                  value === opt.value 
-                    ? 'bg-red-50 dark:bg-gray-700 lya:bg-lya-primary/10 text-red-600 dark:text-white lya:text-lya-primary' 
-                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text hover:bg-gray-50 dark:hover:bg-gray-700/50 lya:hover:bg-lya-bg/50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
+import ClientSettingsModal from './components/ClientSettingsModal';
+import ClientLoadingScreen from './components/ClientLoadingScreen';
+import {
+  THEME_CLASSES,
+  SIZES,
+  getInitialTheme,
+  getInitialSize
+} from './utils/clientMenuUtils';
 
 export const TransferenciasView = () => {
   const [accounts, setAccounts] = useState([]);
@@ -84,122 +22,118 @@ export const TransferenciasView = () => {
   const [error, setError] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
-  // 🔥 ESTADOS DE CONFIGURACIÓN (Settings)
+  // 🔥 ESTADOS DE CONFIGURACIÓN UNIFICADOS
   const [showSettings, setShowSettings] = useState(false);
-  const [themeIndex, setThemeIndex] = useState(() => {
-    const saved = localStorage.getItem('lya_client_theme');
-    if (saved !== null) return parseInt(saved);
-    // Si su cel está en modo oscuro, le damos oscuro (1). Si no, le damos Lya (2).
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 1;
-    return 2; 
-  });
-  const [sizeIndex, setSizeIndex] = useState(() => parseInt(localStorage.getItem('lya_client_size') || '0'));
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [themeIndex, setThemeIndex] = useState(getInitialTheme);
+  const [sizeIndex, setSizeIndex] = useState(getInitialSize);
 
-  // 🔥 NUEVO: Cambiar el título de la pestaña dinámicamente
+  const cycleTheme = () => setThemeIndex((prev) => (prev + 1) % 3);
+  const cycleSize = () => setSizeIndex((prev) => (prev + 1) % 3);
+
+  // Título de la pestaña
   useEffect(() => {
-    document.title = "Lya | Transferencias";
-    
-    // Opcional: Si quieres que al salir de la vista regrese al título original, 
-    // descomenta la siguiente línea:
-    // return () => { document.title = "Lya | Ecosistema"; };
+    document.title = '𝓛𝔂𝓪 | Transferencias';
   }, []);
 
   // 🔥 EXTRACTOR INTELIGENTE UNIFICADO + TIEMPO REAL
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
+  const fetchSettings = useCallback(async (isInitial = false) => {
+    try {
+      if (isInitial) {
         setLoading(true);
-        const res = await client.get('/settings');
-        let rawData = res.data;
-        
-        if (rawData.data) rawData = rawData.data;
-
-        let parsedAccounts = [];
-        let parsedWa = "";
-
-        if (Array.isArray(rawData)) {
-            const accObj = rawData.find(item => item.key && (item.key.toLowerCase().includes('cuenta') || item.key.toLowerCase().includes('bank')));
-            const waObj = rawData.find(item => item.key && item.key.toLowerCase().includes('whatsapp'));
-            
-            if (accObj) {
-                try { parsedAccounts = typeof accObj.value === 'string' ? JSON.parse(accObj.value) : accObj.value; } catch(e){}
-            } else if (rawData.length > 0 && (rawData[0].banco || rawData[0].bank_name)) {
-                parsedAccounts = rawData;
-            }
-            if (waObj) parsedWa = waObj.value;
-        } 
-        else if (typeof rawData === 'object') {
-            parsedAccounts = rawData.bank_accounts || rawData.cuentasBancarias || rawData.bankAccounts || rawData.cuentas || [];
-            if (typeof parsedAccounts === 'string') {
-                try { parsedAccounts = JSON.parse(parsedAccounts); } catch(e) { parsedAccounts = []; }
-            }
-            parsedWa = rawData.whatsapp_number || rawData.whatsappComprobantes || rawData.whatsapp || rawData.telefono || "";
-        }
-
-        setAccounts(Array.isArray(parsedAccounts) ? parsedAccounts : []);
-
-        let cleanWa = String(parsedWa).replace(/\D/g, ''); 
-        if (cleanWa.length === 10) cleanWa = '52' + cleanWa; 
-        setWhatsappNumber(cleanWa);
-
-      } catch (err) {
-        console.error("Error al cargar configuraciones:", err);
-        setError(true);
-      } finally {
-        setLoading(false);
+        setError(false);
       }
-    };
 
-    fetchSettings();
+      const res = await client.get(`/settings?_t=${Date.now()}`);
+      let rawData = res.data;
 
-    // ⚡ TIEMPO REAL: Actualización instantánea en pantallas de transferencia
-    socket.on('config:update', fetchSettings);
-    socket.on('business_config_updated', fetchSettings);
+      if (rawData.data) rawData = rawData.data;
 
-    return () => {
-      socket.off('config:update', fetchSettings);
-      socket.off('business_config_updated', fetchSettings);
-    };
+      let parsedAccounts = [];
+      let parsedWa = '';
+
+      if (Array.isArray(rawData)) {
+        const accObj = rawData.find(item => item.key && (item.key.toLowerCase().includes('cuenta') || item.key.toLowerCase().includes('bank')));
+        const waObj = rawData.find(item => item.key && item.key.toLowerCase().includes('whatsapp'));
+
+        if (accObj) {
+          try { parsedAccounts = typeof accObj.value === 'string' ? JSON.parse(accObj.value) : accObj.value; } catch (e) {}
+        } else if (rawData.length > 0 && (rawData[0].banco || rawData[0].bank_name)) {
+          parsedAccounts = rawData;
+        }
+        if (waObj) parsedWa = waObj.value;
+      } else if (typeof rawData === 'object') {
+        parsedAccounts = rawData.bank_accounts || rawData.cuentasBancarias || rawData.bankAccounts || rawData.cuentas || [];
+        if (typeof parsedAccounts === 'string') {
+          try { parsedAccounts = JSON.parse(parsedAccounts); } catch (e) { parsedAccounts = []; }
+        }
+        parsedWa = rawData.whatsapp_number || rawData.whatsappComprobantes || rawData.whatsapp || rawData.telefono || '';
+      }
+
+      setAccounts(Array.isArray(parsedAccounts) ? parsedAccounts : []);
+      setError(false);
+
+      let cleanWa = String(parsedWa).replace(/\D/g, '');
+      if (cleanWa.length === 10) cleanWa = '52' + cleanWa;
+      setWhatsappNumber(cleanWa);
+    } catch (err) {
+      console.error('Error al cargar configuraciones:', err);
+      if (isInitial) setError(true);
+    } finally {
+      if (isInitial) setLoading(false);
+    }
   }, []);
 
-  // Aplicar Tema
+  useEffect(() => {
+    fetchSettings(true);
+
+    const handleRealtimeUpdate = () => fetchSettings(false);
+
+    socket.on('config:update', handleRealtimeUpdate);
+    socket.on('business_config_updated', handleRealtimeUpdate);
+
+    return () => {
+      socket.off('config:update', handleRealtimeUpdate);
+      socket.off('business_config_updated', handleRealtimeUpdate);
+    };
+  }, [fetchSettings]);
+
+  // Aplicar Tema + Status bar móvil
   useEffect(() => {
     const root = window.document.documentElement;
+    const activeThemeClass = THEME_CLASSES[themeIndex] || THEME_CLASSES[2];
     root.classList.remove('light', 'dark', 'theme-lya');
-    root.classList.add(THEMES[themeIndex]);
+    root.classList.add(activeThemeClass);
     localStorage.setItem('lya_client_theme', themeIndex);
+
+    let metaThemeColor = document.querySelector("meta[name='theme-color']");
+    if (!metaThemeColor) {
+      metaThemeColor = document.createElement('meta');
+      metaThemeColor.name = 'theme-color';
+      document.head.appendChild(metaThemeColor);
+    }
+    if (activeThemeClass === 'dark') {
+      metaThemeColor.content = '#111827';
+    } else if (activeThemeClass === 'theme-lya') {
+      metaThemeColor.content = '#FAF6F0';
+    } else {
+      metaThemeColor.content = '#F9FAFB';
+    }
   }, [themeIndex]);
 
   // Aplicar Tamaño de Letra
   useEffect(() => {
-    document.documentElement.style.fontSize = SIZES[sizeIndex].val;
+    document.documentElement.style.fontSize = SIZES[sizeIndex]?.val || SIZES[0].val;
     localStorage.setItem('lya_client_size', sizeIndex);
   }, [sizeIndex]);
 
   // 🔥 ESCUDO ANTI-INSTALACIÓN: Bloquea el banner nativo de Chrome/Android para instalar la PWA
   useEffect(() => {
     const preventInstallPrompt = (e) => {
-      e.preventDefault(); 
+      e.preventDefault();
     };
     window.addEventListener('beforeinstallprompt', preventInstallPrompt);
     return () => window.removeEventListener('beforeinstallprompt', preventInstallPrompt);
   }, []);
-
-  const cycleTheme = () => setThemeIndex((prev) => (prev + 1) % 3);
-  const cycleSize = () => setSizeIndex((prev) => (prev + 1) % 3);
-
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(err => console.log(err));
-      setIsFullscreen(true);
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-        setIsFullscreen(false);
-      }
-    }
-  };
 
   const handleCopy = async (text, id) => {
     try {
@@ -215,7 +149,6 @@ export const TransferenciasView = () => {
   const handleWhatsApp = () => {
     if (!whatsappNumber) return;
 
-    // 🔥 FIX: Mensaje estático con placeholders en lugar de buscar en localStorage
     const text = encodeURIComponent(
       `¡Hola! Envío mi comprobante de pago por transferencia.\n\n` +
       `💳 *Cliente:* [Escribe tu nombre]\n` +
@@ -223,20 +156,18 @@ export const TransferenciasView = () => {
       `💵 *Total Pagado:* $[Escribe el monto]\n\n` +
       `Adjunto el comprobante:`
     );
-    
+
     const waUrl = `https://api.whatsapp.com/send?phone=${whatsappNumber}&text=${text}`;
     window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
-  // PANTALLAS DE CARGA Y ERROR (Cumplen con Pilar 1: overflow-hidden)
+  // PANTALLA DE CARGA UNIFICADA
   if (loading) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-6">
-        <motion.div animate={{ scale: [0.9, 1.1, 0.9], opacity: [0.5, 1, 0.5] }} transition={{ repeat: Infinity, duration: 1.5 }}>
-          <Landmark size={48} className="text-emerald-500 lya:text-lya-primary mb-4" />
-        </motion.div>
-        <p className="font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 animate-pulse text-center">Obteniendo cuentas...</p>
-      </div>
+      <ClientLoadingScreen
+        title="Datos de Transferencia"
+        subtitle="Obteniendo cuentas bancarias..."
+      />
     );
   }
 
@@ -383,69 +314,22 @@ export const TransferenciasView = () => {
         </div>
       </div>
 
-      {/* MODAL DE AJUSTES */}
+      {/* MODAL DE AJUSTES UNIFICADO (SIN ABANDONAR MESA) */}
       <AnimatePresence>
         {showSettings && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div 
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => setShowSettings(false)}
-              className="absolute inset-0 bg-gray-900/60 dark:bg-black/80 lya:bg-lya-dark/70 backdrop-blur-md transition-colors"
-            />
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0, y: 10 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.9, opacity: 0, y: 10 }}
-              transition={{ type: "spring", stiffness: 300, damping: 25 }}
-              className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-8 rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-[340px] flex flex-col border border-gray-100 dark:border-gray-800 lya:border-lya-border/40"
-            >
-              <div className="flex items-center justify-between mb-8">
-                <h3 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text tracking-tight flex items-center gap-2">
-                  <Settings size={22} className="text-emerald-500 lya:text-lya-primary"/> Ajustes
-                </h3>
-                <motion.button whileTap={{ scale: 0.9 }} onClick={() => setShowSettings(false)} className="p-2 bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg md:hover:bg-gray-200 dark:md:hover:bg-gray-700 text-gray-500 dark:text-gray-400 lya:text-lya-text/50 rounded-full outline-none transition-colors"><X size={18}/></motion.button>
-              </div>
-
-              <div className="space-y-4">
-                <motion.button whileTap={{ scale: 0.98 }} onClick={cycleTheme} className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 rounded-2xl md:hover:border-emerald-500 dark:md:hover:border-emerald-400 lya:md:hover:border-lya-primary transition-colors outline-none group">
-                  <div className="flex items-center gap-3">
-                    <div className="bg-white dark:bg-gray-800 lya:bg-lya-surface p-2 rounded-xl shadow-sm md:group-hover:text-emerald-500 lya:md:group-hover:text-lya-primary transition-colors">
-                      {themeIndex === 0 ? <Sun size={18}/> : themeIndex === 1 ? <Moon size={18}/> : <Droplet size={18}/>}
-                    </div>
-                    <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text text-sm">Apariencia</span>
-                  </div>
-                  <span className="text-xs font-black uppercase text-emerald-500 lya:text-lya-primary bg-emerald-50 dark:bg-emerald-500/10 lya:bg-lya-primary/10 px-3 py-1 rounded-lg">
-                    {THEMES[themeIndex] === 'light' ? 'Claro' : THEMES[themeIndex] === 'dark' ? 'Oscuro' : 'Lya'}
-                  </span>
-                </motion.button>
-
-                <motion.button whileTap={{ scale: 0.98 }} onClick={cycleSize} className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 rounded-2xl md:hover:border-emerald-500 dark:md:hover:border-emerald-400 lya:md:hover:border-lya-primary transition-colors outline-none group">
-                  <div className="flex items-center gap-3">
-                    <div className="bg-white dark:bg-gray-800 lya:bg-lya-surface p-2 rounded-xl shadow-sm md:group-hover:text-emerald-500 lya:md:group-hover:text-lya-primary transition-colors">
-                      <Type size={18}/>
-                    </div>
-                    <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text text-sm">Tamaño</span>
-                  </div>
-                  <span className="text-xs font-black uppercase text-emerald-500 lya:text-lya-primary bg-emerald-50 dark:bg-emerald-500/10 lya:bg-lya-primary/10 px-3 py-1 rounded-lg">
-                    {SIZES[sizeIndex].label}
-                  </span>
-                </motion.button>
-
-                <motion.button whileTap={{ scale: 0.98 }} onClick={toggleFullscreen} className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 rounded-2xl md:hover:border-emerald-500 dark:md:hover:border-emerald-400 lya:md:hover:border-lya-primary transition-colors outline-none group">
-                  <div className="flex items-center gap-3">
-                    <div className="bg-white dark:bg-gray-800 lya:bg-lya-surface p-2 rounded-xl shadow-sm md:group-hover:text-emerald-500 lya:md:group-hover:text-lya-primary transition-colors">
-                      {isFullscreen ? <Minimize size={18}/> : <Maximize size={18}/>}
-                    </div>
-                    <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text text-sm">Pantalla</span>
-                  </div>
-                  <span className="text-xs font-black uppercase text-emerald-500 lya:text-lya-primary bg-emerald-50 dark:bg-emerald-500/10 lya:bg-lya-primary/10 px-3 py-1 rounded-lg">
-                    {isFullscreen ? 'Salir' : 'Completa'}
-                  </span>
-                </motion.button>
-              </div>
-            </motion.div>
-          </div>
+          <ClientSettingsModal
+            themeIndex={themeIndex}
+            sizeIndex={sizeIndex}
+            cycleTheme={cycleTheme}
+            cycleSize={cycleSize}
+            onClose={() => setShowSettings(false)}
+            showLogout={false}
+          />
         )}
       </AnimatePresence>
 
     </div>
   );
 };
+
+export default TransferenciasView;

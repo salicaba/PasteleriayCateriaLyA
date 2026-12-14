@@ -5,7 +5,7 @@ import { Toaster, toast } from 'react-hot-toast';
 import { 
   QrCode, ShieldAlert, UserCheck, MonitorSmartphone, Utensils, 
   Coffee, Loader2, ArrowLeft, Download, WifiOff, AlertTriangle,
-  Settings, Moon, Sun, Droplet, Type, X
+  Settings
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -15,17 +15,12 @@ import ClientLogin from './views/ClientLogin';
 import ClientMenu from './views/ClientMenu';
 import ClientConnectionShield from './views/components/ClientConnectionShield';
 import { ClientServiceShield } from './views/components/ClientServiceShield';
+import ClientSettingsModal from './views/components/ClientSettingsModal';
+import ClientLoadingScreen from './views/components/ClientLoadingScreen';
+import { THEME_CLASSES, SIZES, getInitialTheme, getInitialSize } from './views/utils/clientMenuUtils';
 import { socket } from '../../api/socket';
 import api from '../../api/client'; 
 import { usePWA } from '../../hooks/usePWA';
-
-const THEME_CLASSES = ['light', 'dark', 'theme-lya'];
-
-const SIZES = [
-  { label: 'Chica', val: '16px' },
-  { label: 'Mediana', val: '18px' },
-  { label: 'Grande', val: '20px' }
-];
 
 // Lista maestra de llaves de sesión para purgado limpio
 const SESSION_STORAGE_KEYS = [
@@ -47,13 +42,6 @@ const purgeClientSessionStorage = () => {
   SESSION_STORAGE_KEYS.forEach(key => localStorage.removeItem(key));
 };
 
-const getInitialTheme = () => {
-  const saved = localStorage.getItem('lya_client_theme');
-  if (saved !== null) return Number(saved);
-  if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 1;
-  return 2;
-};
-
 export default function ClientApp({ type }) {
   const { tableId: urlTableId } = useParams();
   const [searchParams] = useSearchParams();
@@ -71,7 +59,7 @@ export default function ClientApp({ type }) {
 
   const [showSettings, setShowSettings] = useState(false);
   const [themeIndex, setThemeIndex] = useState(getInitialTheme);
-  const [sizeIndex, setSizeIndex] = useState(() => parseInt(localStorage.getItem('lya_client_size') || '0', 10));
+  const [sizeIndex, setSizeIndex] = useState(getInitialSize);
 
   // Limpieza profunda de Sesiones Fantasma al arrancar
   const [clientData, setClientData] = useState(() => {
@@ -88,14 +76,14 @@ export default function ClientApp({ type }) {
   const cycleSize = () => setSizeIndex((prev) => (prev + 1) % 3);
 
   useEffect(() => {
-    document.documentElement.style.fontSize = SIZES[sizeIndex].val;
+    document.documentElement.style.fontSize = SIZES[sizeIndex]?.val || SIZES[0].val;
     localStorage.setItem('lya_client_size', sizeIndex);
   }, [sizeIndex]);
 
   useEffect(() => {
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark', 'theme-lya');
-    root.classList.add(THEME_CLASSES[themeIndex]);
+    root.classList.add(THEME_CLASSES[themeIndex] || THEME_CLASSES[2]);
     localStorage.setItem('lya_client_theme', themeIndex);
   }, [themeIndex]);
 
@@ -443,26 +431,11 @@ export default function ClientApp({ type }) {
 
       <AnimatePresence>
         {(!isAppReady || !isSessionChecked) && (
-          <motion.div
+          <ClientLoadingScreen
             key="splash-screen"
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.5, ease: "easeInOut" }}
-            className="fixed inset-0 z-[9999998] bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg flex flex-col items-center justify-center"
-          >
-            <motion.div 
-              animate={{ scale: [0.95, 1.05, 0.95] }}
-              transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }}
-              className="w-24 h-24 mb-6 rounded-3xl bg-orange-100 dark:bg-orange-500/20 lya:bg-lya-primary/20 text-orange-600 lya:text-lya-primary flex items-center justify-center shadow-inner"
-            >
-              <Coffee size={48} strokeWidth={1.5} />
-            </motion.div>
-            <h1 className="text-2xl font-black text-gray-900 dark:text-white lya:text-lya-text mb-2 tracking-tight">Lya</h1>
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400 font-bold text-sm">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Cargando servicios...</span>
-            </div>
-          </motion.div>
+            title="Pastelería y Cafetería 𝓛𝔂𝓪"
+            subtitle="Cargando servicios..."
+          />
         )}
       </AnimatePresence>
 
@@ -751,54 +724,14 @@ export default function ClientApp({ type }) {
 
           <AnimatePresence>
             {showSettings && (
-              <div className="fixed inset-0 z-[100000] flex items-center justify-center p-4">
-                <motion.div 
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
-                  onClick={() => setShowSettings(false)}
-                  className="absolute inset-0 bg-gray-900/60 dark:bg-black/80 lya:bg-[#3E2723]/70 backdrop-blur-md transition-colors"
-                />
-                <motion.div 
-                  initial={{ scale: 0.95, opacity: 0, y: 15 }} 
-                  animate={{ scale: 1, opacity: 1, y: 0 }} 
-                  exit={{ scale: 0.95, opacity: 0, y: 15 }}
-                  transition={{ duration: 0.25, ease: "easeOut" }}
-                  className="bg-white dark:bg-gray-900 lya:bg-[#F3EBE0] p-8 rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-[340px] flex flex-col border border-gray-100 dark:border-gray-800 lya:border-[#EADCC9]"
-                >
-                  <div className="flex items-center justify-between mb-8">
-                    <h3 className="text-xl font-black text-gray-900 dark:text-white lya:text-[#3E2723] tracking-tight flex items-center gap-2">
-                      <Settings size={22} className="text-emerald-500 lya:text-[#78350F]"/> Ajustes
-                    </h3>
-                    <motion.button whileTap={{ scale: 0.9 }} onClick={() => setShowSettings(false)} className="p-2 bg-gray-100 dark:bg-gray-800 lya:bg-white md:hover:bg-gray-200 dark:md:hover:bg-gray-700 lya:md:hover:bg-[#EADCC9] text-gray-500 dark:text-gray-400 lya:text-[#7A6353] rounded-full outline-none transition-colors"><X size={18}/></motion.button>
-                  </div>
-
-                  <div className="space-y-4">
-                    <motion.button whileTap={{ scale: 0.98 }} onClick={cycleTheme} className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 lya:bg-white border border-gray-200 dark:border-gray-700 lya:border-[#EADCC9] rounded-2xl md:hover:border-emerald-500 dark:md:hover:border-emerald-400 lya:md:hover:border-[#78350F] transition-colors outline-none group">
-                      <div className="flex items-center gap-3">
-                        <div className="bg-white dark:bg-gray-800 lya:bg-[#F3EBE0] p-2 rounded-xl shadow-sm md:group-hover:text-emerald-500 lya:md:group-hover:text-[#78350F] transition-colors">
-                          {themeIndex === 0 ? <Sun size={18}/> : themeIndex === 1 ? <Moon size={18}/> : <Droplet size={18}/>}
-                        </div>
-                        <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-[#3E2723] text-sm">Apariencia</span>
-                      </div>
-                      <span className="text-xs font-black uppercase text-emerald-500 lya:text-[#78350F] bg-emerald-50 dark:bg-emerald-500/10 lya:bg-[#EADCC9]/50 px-3 py-1 rounded-lg">
-                        {THEME_CLASSES[themeIndex] === 'light' ? 'Claro' : THEME_CLASSES[themeIndex] === 'dark' ? 'Oscuro' : 'Lya'}
-                      </span>
-                    </motion.button>
-
-                    <motion.button whileTap={{ scale: 0.98 }} onClick={cycleSize} className="w-full flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 lya:bg-white border border-gray-200 dark:border-gray-700 lya:border-[#EADCC9] rounded-2xl md:hover:border-emerald-500 dark:md:hover:border-emerald-400 lya:md:hover:border-[#78350F] transition-colors outline-none group">
-                      <div className="flex items-center gap-3">
-                        <div className="bg-white dark:bg-gray-800 lya:bg-[#F3EBE0] p-2 rounded-xl shadow-sm md:group-hover:text-emerald-500 lya:md:group-hover:text-[#78350F] transition-colors">
-                          <Type size={18}/>
-                        </div>
-                        <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-[#3E2723] text-sm">Tamaño</span>
-                      </div>
-                      <span className="text-xs font-black uppercase text-emerald-500 lya:text-[#78350F] bg-emerald-50 dark:bg-emerald-500/10 lya:bg-[#EADCC9]/50 px-3 py-1 rounded-lg">
-                        {SIZES[sizeIndex].label}
-                      </span>
-                    </motion.button>
-                  </div>
-                </motion.div>
-              </div>
+              <ClientSettingsModal
+                themeIndex={themeIndex}
+                sizeIndex={sizeIndex}
+                cycleTheme={cycleTheme}
+                cycleSize={cycleSize}
+                onClose={() => setShowSettings(false)}
+                showLogout={false}
+              />
             )}
           </AnimatePresence>
 
