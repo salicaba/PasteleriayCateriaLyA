@@ -440,6 +440,7 @@ export const PosModal = ({
     } else {
       setIsMenuLoaded(false);
       setShowLoaderOverlay(true);
+      setClosingOverlay(null);
     }
   }, [isOpen]);
 
@@ -656,14 +657,17 @@ export const PosModal = ({
 
   const finalizeTable = async (options = {}) => {
     const { skipBackendClose = false, skipOverlayStart = false } = options || {};
-    const shouldShowBlockingOverlay = !isVitrina && !inline;
+    const shouldShowBlockingOverlay = isVitrina || !inline;
+    const startTime = Date.now();
 
     if (shouldShowBlockingOverlay && !skipOverlayStart) {
       handleBeginClosing({
-        title: isLlevar ? 'Finalizando Pedido...' : 'Liberando Mesa...',
-        message: isLlevar
-          ? 'Confirmando cierre del pedido para llevar en el sistema...'
-          : 'Confirmando cierre de cuentas y liberando la mesa...'
+        title: isVitrina ? 'Finalizando Venta...' : isLlevar ? 'Finalizando Pedido...' : 'Liberando Mesa...',
+        message: isVitrina
+          ? 'Confirmando cierre y preparando el mostrador para la siguiente venta...'
+          : isLlevar
+            ? 'Confirmando cierre del pedido para llevar en el sistema...'
+            : 'Confirmando cierre de cuentas y liberando la mesa...'
       });
     }
 
@@ -671,20 +675,33 @@ export const PosModal = ({
       await handleCloseTable(undefined, { skipBackendClose });
       if (onTableRelease) await Promise.resolve(onTableRelease(mesa.id));
 
-      if (isVitrina) return;
-
       if (shouldShowBlockingOverlay) {
-        setClosingOverlay({
-          status: 'confirmed',
-          title: isLlevar ? '¡Pedido Finalizado!' : '¡Mesa Liberada!',
-          message: isLlevar
-            ? 'El pedido se cerró correctamente.'
-            : 'Todas las cuentas cerradas. La mesa quedó libre.'
-        });
+        const elapsed = Date.now() - startTime;
+        if (elapsed < 350) {
+          await new Promise(resolve => setTimeout(resolve, 350 - elapsed));
+        }
+
+        if (isMountedRef.current) {
+          setClosingOverlay({
+            status: 'confirmed',
+            title: isVitrina ? '¡Venta Finalizada!' : isLlevar ? '¡Pedido Finalizado!' : '¡Mesa Liberada!',
+            message: isVitrina
+              ? 'El mostrador quedó listo para la siguiente venta.'
+              : isLlevar
+                ? 'El pedido se cerró correctamente.'
+                : 'Todas las cuentas cerradas. La mesa quedó libre.'
+          });
+        }
+
         await new Promise(resolve => setTimeout(resolve, 750));
+        if (isMountedRef.current) setClosingOverlay(null);
       }
 
       if (onClosingChange) onClosingChange(false);
+      if (isVitrina) {
+        setIsMobileCartOpen(false);
+        return;
+      }
       if (!inline && isMountedRef.current) onClose();
     } catch (error) {
       console.error("Error liberando mesa:", error);
@@ -694,12 +711,15 @@ export const PosModal = ({
   };
 
   const handleCancelFullOrderSafe = async (motivo) => {
-    const shouldShowBlockingOverlay = !isVitrina && !inline;
+    const shouldShowBlockingOverlay = isVitrina || !inline;
+    const startTime = Date.now();
 
     if (shouldShowBlockingOverlay) {
       handleBeginClosing({
-        title: isLlevar ? 'Cancelando Pedido...' : 'Cancelando Mesa...',
-        message: 'Confirmando cancelación y liberando en el sistema...'
+        title: isVitrina ? 'Cancelando Venta...' : isLlevar ? 'Cancelando Pedido...' : 'Cancelando Mesa...',
+        message: isVitrina
+          ? 'Confirmando cancelación y limpiando el mostrador...'
+          : 'Confirmando cancelación y liberando en el sistema...'
       });
     }
 
@@ -707,14 +727,30 @@ export const PosModal = ({
       await cancelFullOrder(motivo, { skipAutoClose: shouldShowBlockingOverlay });
 
       if (shouldShowBlockingOverlay) {
-        setClosingOverlay({
-          status: 'confirmed',
-          title: isLlevar ? '¡Pedido Cancelado!' : '¡Mesa Cancelada!',
-          message: 'El cierre se confirmó correctamente.'
-        });
+        const elapsed = Date.now() - startTime;
+        if (elapsed < 350) {
+          await new Promise(resolve => setTimeout(resolve, 350 - elapsed));
+        }
+
+        if (isMountedRef.current) {
+          setClosingOverlay({
+            status: 'confirmed',
+            title: isVitrina ? '¡Venta Cancelada!' : isLlevar ? '¡Pedido Cancelado!' : '¡Mesa Cancelada!',
+            message: isVitrina
+              ? 'El mostrador quedó libre para una nueva venta.'
+              : 'El cierre se confirmó correctamente.'
+          });
+        }
+
         await new Promise(resolve => setTimeout(resolve, 750));
+        if (isMountedRef.current) setClosingOverlay(null);
         if (onClosingChange) onClosingChange(false);
-        if (isMountedRef.current) onClose();
+
+        if (isVitrina) {
+          setIsMobileCartOpen(false);
+          return;
+        }
+        if (!inline && isMountedRef.current) onClose();
       }
     } catch (error) {
       handleAbortClosing();

@@ -2,6 +2,16 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { X, Package, Barcode, Scale, AlertTriangle, Loader2 } from 'lucide-react';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+
+const UNIT_OPTIONS = [
+  { value: 'pza', label: 'Piezas (pza)' },
+  { value: 'kg', label: 'Kilogramos (kg)' },
+  { value: 'g', label: 'Gramos (g)' },
+  { value: 'l', label: 'Litros (l)' },
+  { value: 'ml', label: 'Mililitros (ml)' },
+  { value: 'caja', label: 'Caja' },
+];
 
 export default function NewItemModal({ isOpen, onClose, onCreate, showSuccess }) {
   const [formData, setFormData] = useState({ name: '', sku: '', unit: 'pza', minimumStock: '' });
@@ -85,18 +95,12 @@ export default function NewItemModal({ isOpen, onClose, onCreate, showSuccess })
             </div>
             <div>
               <label className="block text-xs font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 mb-1.5 tracking-wider flex items-center gap-1"><Scale size={14}/> Unidad base</label>
-              <select
-                className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg dark:text-white lya:text-lya-text outline-none focus:ring-2 focus:ring-orange-500 lya:focus:ring-lya-primary font-bold transition-all text-sm"
+              <CustomSelectDropdown
                 value={formData.unit}
-                onChange={(e) => setFormData({...formData, unit: e.target.value})}
-              >
-                <option value="pza">Piezas (pza)</option>
-                <option value="kg">Kilogramos (kg)</option>
-                <option value="g">Gramos (g)</option>
-                <option value="l">Litros (l)</option>
-                <option value="ml">Mililitros (ml)</option>
-                <option value="caja">Caja</option>
-              </select>
+                onChange={(val) => setFormData({...formData, unit: val})}
+                options={UNIT_OPTIONS}
+                disabled={loading}
+              />
             </div>
           </div>
 

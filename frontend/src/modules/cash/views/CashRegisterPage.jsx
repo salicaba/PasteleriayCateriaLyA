@@ -1,6 +1,7 @@
 // src/modules/cash/views/CashRegisterPage.jsx
 import React, { useState, useMemo } from 'react';
 import { useCashController } from '../controllers/useCashController';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import {
   Calculator,
   XCircle,
@@ -18,7 +19,8 @@ import {
   Loader2,
   Search,
   CheckCircle2,
-  Link2
+  Link2,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -81,6 +83,17 @@ export const CashRegisterPage = ({ user }) => {
   const [showModDetails, setShowModDetails] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // ESCÁNER DE CÓDIGO DE BARRAS PARA BUSCAR FOLIOS, PED-... O SKU EN CAJA
+  useBarcodeScanner({
+    enabled: !loading && !confirmModal.isOpen,
+    onScan: (scannedCode) => {
+      const cleanCode = String(scannedCode || '').trim().replace(/'/g, '-');
+      if (cleanCode) {
+        setSearchTerm(cleanCode);
+      }
+    },
+  });
 
   const setToday = () => {
     const today = new Date();
@@ -224,7 +237,7 @@ export const CashRegisterPage = ({ user }) => {
     );
   }, [transactions]);
 
-  // 🔥 FILTRADO POR CAJA Y BÚSQUEDA
+  // 🔥 FILTRADO POR CAJA Y BÚSQUEDA (Incluye SKU de producto y normalización de escáner)
   const filteredMovements = useMemo(() => {
     return groupedMovements.filter((group) => {
       if (filterSource !== 'ALL') {
@@ -233,7 +246,7 @@ export const CashRegisterPage = ({ user }) => {
       }
 
       if (searchTerm.trim() !== '') {
-        const term = searchTerm.toLowerCase();
+        const term = searchTerm.trim().toLowerCase().replace(/'/g, '-');
         const descMatch = group.descriptions.some((d) => d.toLowerCase().includes(term));
         const folioMatch = group.folios.some((f) => f.toLowerCase().includes(term));
         const refMatch = String(group.referenceId || '').toLowerCase().includes(term);
@@ -243,10 +256,12 @@ export const CashRegisterPage = ({ user }) => {
           String(group.pasteleriaActiveAmount).includes(term);
 
         const posProductMatch = (group.posOrder?.items || []).some((i) =>
-          (i.product?.name || '').toLowerCase().includes(term)
+          (i.product?.name || '').toLowerCase().includes(term) ||
+          String(i.product?.sku || '').toLowerCase().includes(term)
         );
         const catPastelStr = formatPasteleriaCategoria(group.pasteleriaOrder?.categoria, '');
         const pasteleriaClientMatch =
+          String(group.pasteleriaOrder?.id || '').toLowerCase().includes(term) ||
           (group.pasteleriaOrder?.cliente || '').toLowerCase().includes(term) ||
           catPastelStr.toLowerCase().includes(term);
 
@@ -594,15 +609,32 @@ export const CashRegisterPage = ({ user }) => {
           
           <div className="relative w-full sm:w-72 flex-shrink-0">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <Search size={16} className="text-gray-400 lya:text-lya-text/50" />
+              <Search size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-text/50" />
             </div>
             <input
               type="text"
-              placeholder="Buscar folio, cliente o producto..."
+              placeholder="Buscar o escanear folio, cliente..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border border-gray-200 dark:border-gray-800 lya:border-lya-border/30 rounded-xl text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text focus:outline-none focus:ring-2 focus:ring-orange-500/30 lya:focus:ring-lya-primary/30 transition-all placeholder-gray-400"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchTerm.trim()) {
+                  e.preventDefault();
+                  const clean = searchTerm.trim().replace(/'/g, '-');
+                  if (clean !== searchTerm) setSearchTerm(clean);
+                }
+              }}
+              className="w-full pl-9 pr-9 py-2 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border border-gray-200 dark:border-gray-800 lya:border-lya-border/30 rounded-xl text-sm font-normal text-gray-800 dark:text-white lya:text-lya-text focus:outline-none focus:ring-2 focus:ring-orange-500/30 lya:focus:ring-lya-primary/30 transition-all placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                title="Limpiar búsqueda"
+              >
+                <X size={15} />
+              </button>
+            )}
           </div>
 
           <div className="flex bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-1 rounded-xl border border-gray-200 dark:border-gray-800 lya:border-lya-border/30 w-full sm:w-auto flex-shrink-0">

@@ -1,8 +1,9 @@
 // src/modules/inventory/views/InventoryReconciliationPage.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventoryController } from '../controllers/useInventoryController';
-import { ClipboardCheck, Search, AlertCircle, CheckCircle2, Calculator, Loader2, CalendarDays } from 'lucide-react';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import { ClipboardCheck, Search, AlertCircle, CheckCircle2, Calculator, Loader2, CalendarDays, X } from 'lucide-react';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -42,6 +43,8 @@ export const InventoryReconciliationPage = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [notes, setNotes] = useState('');
 
+  const countInputRefs = useRef({});
+
   // 🔥 LÍMITE DE FECHA: Calculamos "Hoy" en Chiapas para bloquear el futuro
   const todayForLimit = getMexicoCityDate();
   const maxDateLimit = formatLocalInputDate(todayForLimit);
@@ -51,6 +54,35 @@ export const InventoryReconciliationPage = () => {
 
   const [toastContent, setToastContent] = useState(null);
   const [toastType, setToastType] = useState('success');
+
+  const isPageLoading = isLoading || loading;
+
+  // 🔥 ESCÁNER DE CÓDIGO DE BARRAS PARA ARQUEO (Filtra por SKU y enfoca el input de conteo físico)
+  const handleBarcodeLookup = (rawCode) => {
+    const cleanCode = String(rawCode || '').trim().replace(/'/g, '-');
+    if (!cleanCode) return;
+
+    setSearchTerm(cleanCode);
+
+    const exactMatch = (inventory || []).find(
+      (item) => item.sku && String(item.sku).trim().toLowerCase() === cleanCode.toLowerCase()
+    );
+
+    if (exactMatch) {
+      setTimeout(() => {
+        const inputEl = countInputRefs.current[exactMatch.id];
+        if (inputEl) {
+          inputEl.focus();
+          inputEl.select();
+        }
+      }, 60);
+    }
+  };
+
+  useBarcodeScanner({
+    enabled: !isPageLoading && !isModalOpen,
+    onScan: handleBarcodeLookup,
+  });
 
   // 🔥 Limpia solo conteos de insumos que fueron eliminados desde otro dispositivo (preserva los demás)
   useEffect(() => {
@@ -81,12 +113,12 @@ export const InventoryReconciliationPage = () => {
     }));
   };
 
-  const isPageLoading = isLoading || loading;
   if (isPageLoading) return <ReconciliationLoader />;
 
+  const normalizedSearch = searchTerm.trim().toLowerCase().replace(/'/g, '-');
   const filteredInventory = inventory.filter(item => 
-    item.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    (item.sku && item.sku.toLowerCase().includes(searchTerm.toLowerCase()))
+    item.name.toLowerCase().includes(normalizedSearch) || 
+    (item.sku && item.sku.toLowerCase().includes(normalizedSearch))
   );
 
   const reconciliationItems = filteredInventory.map(item => {
@@ -190,11 +222,27 @@ export const InventoryReconciliationPage = () => {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40 transition-colors" size={18} />
             <input 
               type="text" 
-              placeholder="Buscar insumo..." 
+              placeholder="Buscar o escanear insumo..." 
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl pl-10 pr-4 py-3 text-sm outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-blue-500/40 lya:focus:ring-lya-secondary/30 transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40" 
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchTerm.trim()) {
+                  e.preventDefault();
+                  handleBarcodeLookup(searchTerm);
+                }
+              }}
+              className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl pl-10 pr-9 py-3 text-sm font-normal outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-blue-500/40 lya:focus:ring-lya-secondary/30 transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40" 
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                title="Limpiar búsqueda"
+              >
+                <X size={15} />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-grow sm:flex-none">
@@ -283,6 +331,7 @@ export const InventoryReconciliationPage = () => {
                     <td className="p-5">
                       <div className="flex items-center justify-end gap-3">
                         <input
+                          ref={(el) => { countInputRefs.current[item.id] = el; }}
                           type="number"
                           min="0"
                           step="0.01"

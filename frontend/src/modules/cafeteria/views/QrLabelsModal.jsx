@@ -186,7 +186,7 @@ export const QrLabelsModal = ({
   }, [itemsById]);
 
   const filteredQrItems = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim().toLowerCase().replace(/'/g, '-');
     return allQrItems.filter((item) => {
       if (zoneFilter !== 'ALL' && item.zone !== zoneFilter) return false;
       if (!q) return true;
@@ -375,19 +375,20 @@ export const QrLabelsModal = ({
         <div className="relative z-30 px-5 sm:px-6 md:px-8 py-3.5 bg-gray-50/90 dark:bg-gray-950/90 lya:bg-lya-bg border-b border-gray-200/70 dark:border-gray-800 lya:border-lya-border/30 space-y-2.5 shrink-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div className="relative flex-1 min-w-0">
-              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" />
+              <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar por Mesa, Mostrador o Menú..."
-                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text placeholder:font-bold placeholder:text-gray-400 outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-normal text-gray-800 dark:text-white lya:text-lya-text placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40 outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 rounded-full"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                  title="Limpiar búsqueda"
                 >
                   <X size={15} />
                 </button>

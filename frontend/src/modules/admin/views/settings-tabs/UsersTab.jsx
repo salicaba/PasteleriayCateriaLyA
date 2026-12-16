@@ -8,12 +8,18 @@ import {
 } from 'lucide-react';
 import client from '../../../../api/client';
 import { socket } from '../../../../api/socket';
+import { CustomSelectDropdown } from '../../../../components/CustomSelectDropdown';
 
 // 🔥 Jerarquía de roles (menor número = aparece primero)
 const ROLE_PRIORITY = {
   Administrador: 1,
   Empleado: 2,
 };
+
+const ROLE_OPTIONS = [
+  { value: 'Empleado', label: 'Empleado' },
+  { value: 'Administrador', label: 'Administrador' },
+];
 
 const sortUsersByRole = (users, currentUserId) => {
   return [...users].sort((a, b) => {
@@ -533,21 +539,12 @@ export const UsersTab = ({ showNotification, globalScroll }) => {
                 <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-1.5">
                   Rol Asignado
                 </label>
-                <div className="relative">
-                  <select 
-                    value={userForm.role} 
-                    onChange={e => setUserForm({...userForm, role: e.target.value})}
-                    className="w-full pl-5 pr-12 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 outline-none focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-primary dark:text-white lya:text-lya-text text-sm font-bold appearance-none cursor-pointer"
-                  >
-                    <option value="Empleado">Empleado</option>
-                    <option value="Administrador">Administrador</option>
-                  </select>
-                  <div className="absolute inset-y-0 right-0 pr-5 flex items-center pointer-events-none">
-                    <svg className="w-5 h-5 text-gray-400 dark:text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M19 9l-7 7-7-7"></path>
-                    </svg>
-                  </div>
-                </div>
+                <CustomSelectDropdown
+                  value={userForm.role}
+                  onChange={(val) => setUserForm({ ...userForm, role: val })}
+                  options={ROLE_OPTIONS}
+                  disabled={loading}
+                />
               </div>
             </div>
 

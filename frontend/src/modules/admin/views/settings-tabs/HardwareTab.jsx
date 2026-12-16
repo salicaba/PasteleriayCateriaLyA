@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Printer, Wifi, Usb, RefreshCw, AlertCircle, Barcode, Keyboard, Loader2, Power, PowerOff, Check } from 'lucide-react';
 import client from '../../../../api/client';
 import { socket } from '../../../../api/socket';
+import { CustomSelectDropdown } from '../../../../components/CustomSelectDropdown';
 
 export const HardwareTab = ({ showNotification, globalScroll }) => {
   // 🔥 Añadimos "enabled" por defecto en false
@@ -18,6 +19,11 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
   // 🔥 Estado discreto de autoguardado ('idle' | 'saving' | 'saved' | 'error')
   const [saveStatus, setSaveStatus] = useState('idle');
   const [fetching, setFetching] = useState(true);
+
+  const portOptions = detectedPorts.map((port) => ({
+    value: port,
+    label: port,
+  }));
 
   // Refs para autoguardado sin condiciones de carrera ni bucles de socket
   const latestConfigRef = useRef({
@@ -474,13 +480,16 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
                     </label>
                     <div className="flex gap-2">
                       {printerConfig.type === 'usb' && detectedPorts.length > 0 ? (
-                        <select 
-                          value={printerConfig.interface} 
-                          onChange={e => { updatePrinterConfig({ interface: e.target.value }); setPrinterStatus('unknown'); }} 
-                          className="flex-1 px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-emerald-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm font-bold"
-                        >
-                          {detectedPorts.map(port => <option key={port} value={port}>{port}</option>)}
-                        </select>
+                        <CustomSelectDropdown
+                          value={printerConfig.interface}
+                          onChange={(val) => {
+                            updatePrinterConfig({ interface: val });
+                            setPrinterStatus('unknown');
+                          }}
+                          options={portOptions}
+                          placeholder="Seleccionar puerto..."
+                          className="flex-1"
+                        />
                       ) : (
                         <input 
                           type="text" 

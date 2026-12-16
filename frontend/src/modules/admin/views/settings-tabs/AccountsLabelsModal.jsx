@@ -191,7 +191,6 @@ export const AccountsLabelsModal = ({
   showNotification,
 }) => {
   const [modeFilter, setModeFilter] = useState('ALL'); // 'ALL' | 'qr_only' | 'combo' | 'accounts_only'
-  const [includeQrOnSingleAccounts, setIncludeQrOnSingleAccounts] = useState(false);
 
   // Cantidades por ID de tarjeta: { [id]: copias }
   const [labelCounts, setLabelCounts] = useState({});
@@ -243,8 +242,8 @@ export const AccountsLabelsModal = ({
         accounts.forEach((acc) => {
           list.push({
             id: `single_${acc.id}`,
-            mode: includeQrOnSingleAccounts ? 'combo' : 'accounts_only',
-            badge: includeQrOnSingleAccounts ? `${acc.bank_name} + QR` : `Solo ${acc.bank_name}`,
+            mode: 'accounts_only',
+            badge: `Solo ${acc.bank_name}`,
             pdfTitle: `Transferencia · ${acc.bank_name}`,
             accounts: [acc],
           });
@@ -253,7 +252,7 @@ export const AccountsLabelsModal = ({
     }
 
     return list;
-  }, [accounts, includeQrOnSingleAccounts]);
+  }, [accounts]);
 
   // Pre-selección inteligente según desde qué botón abrió el usuario el modal
   useEffect(() => {
@@ -571,17 +570,6 @@ export const AccountsLabelsModal = ({
               />
               <span>Mostrar líneas de recorte</span>
             </label>
-            {accounts.length > 1 && (
-              <label className="flex items-center gap-1.5 cursor-pointer select-none text-violet-600 dark:text-violet-400 lya:text-lya-secondary">
-                <input
-                  type="checkbox"
-                  checked={includeQrOnSingleAccounts}
-                  onChange={(e) => setIncludeQrOnSingleAccounts(e.target.checked)}
-                  className="accent-violet-500 w-4 h-4 rounded"
-                />
-                <span>Incluir QR en tarjetas individuales</span>
-              </label>
-            )}
           </div>
         </div>
 

@@ -4,6 +4,12 @@ import Cropper from 'react-easy-crop';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Upload, RotateCw, Package, Folder, Settings2, CheckCircle2, Star, Store, ChefHat, Loader2, AlertCircle, AlertTriangle, ScanBarcode } from 'lucide-react';
 import clsx from 'clsx';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+
+const DEPARTAMENTO_OPTIONS = [
+  { value: 'cafeteria', label: 'Caja Cafetería' },
+  { value: 'pasteleria', label: 'Caja Pastelería' },
+];
 
 const createImage = (url) => new Promise((resolve, reject) => {
   const image = new Image();
@@ -90,6 +96,11 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
 
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+
+  const categoryOptions = categories.map((cat) => ({
+    value: String(cat.id),
+    label: cat.name,
+  }));
 
   const showToast = (message, type = 'error') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -335,36 +346,25 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="text-[10px] sm:text-xs font-black text-gray-400 lya:text-lya-text/50 uppercase tracking-widest ml-1 mb-1 block">Categoría *</label>
-                      <div className="relative">
-                        <Folder className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={18} />
-                        <select
-                          value={formData.categoryId}
-                          disabled={isSubmitting}
-                          onChange={(e) => setFormData({...formData, categoryId: e.target.value})}
-                          className="w-full p-3 sm:p-4 pr-4 pl-11 sm:pl-12 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 focus:border-orange-500 lya:focus:border-lya-primary rounded-2xl outline-none dark:text-white lya:text-lya-text appearance-none transition-all font-bold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-sm sm:text-base"
-                        >
-                          <option value="" disabled>Selecciona una categoría...</option>
-                          {categories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>{cat.name}</option>
-                          ))}
-                        </select>
-                      </div>
+                      <CustomSelectDropdown
+                        value={formData.categoryId ? String(formData.categoryId) : ''}
+                        onChange={(val) => setFormData({ ...formData, categoryId: val })}
+                        options={categoryOptions}
+                        icon={Folder}
+                        placeholder="Selecciona una categoría..."
+                        disabled={isSubmitting}
+                      />
                     </div>
                     
                     <div>
                       <label className="text-[10px] sm:text-xs font-black text-gray-400 lya:text-lya-text/50 uppercase tracking-widest ml-1 mb-1 block" title="A qué caja se irá este dinero en los reportes">Caja de Ingreso</label>
-                      <div className="relative">
-                        <Store className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={18} />
-                        <select
-                          value={formData.departamento}
-                          disabled={isSubmitting}
-                          onChange={(e) => setFormData({...formData, departamento: e.target.value})}
-                          className="w-full p-3 sm:p-4 pr-4 pl-11 sm:pl-12 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 focus:border-orange-500 lya:focus:border-lya-primary rounded-2xl outline-none dark:text-white lya:text-lya-text appearance-none transition-all font-bold disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed text-sm sm:text-base"
-                        >
-                          <option value="cafeteria">Caja Cafetería</option>
-                          <option value="pasteleria">Caja Pastelería</option>
-                        </select>
-                      </div>
+                      <CustomSelectDropdown
+                        value={formData.departamento}
+                        onChange={(val) => setFormData({ ...formData, departamento: val })}
+                        options={DEPARTAMENTO_OPTIONS}
+                        icon={Store}
+                        disabled={isSubmitting}
+                      />
                     </div>
                   </div>
 
@@ -444,6 +444,11 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                   {['tamanos', 'leches', 'extras'].map((tipo) => {
                     const optsDisponibles = globalOptions.filter(o => o.tipo === tipo);
                     const optsSeleccionadas = formData.opciones[tipo] || [];
+                    const defaultKey = tipo === 'tamanos' ? 'tamano' : 'leche';
+                    const defaultOptions = [
+                      { value: '', label: '-- Sin predeterminar --' },
+                      ...optsSeleccionadas.map((s) => ({ value: s.nombre, label: s.nombre })),
+                    ];
                     
                     return (
                       <div key={tipo} className="bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg/50 p-4 sm:p-5 rounded-[1.5rem] border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 transition-colors">
@@ -534,26 +539,22 @@ export const ProductFormModal = ({ initialData, onClose, onSave, categories = []
                             <label className="text-[10px] font-black text-orange-600 dark:text-orange-400 lya:text-lya-primary uppercase tracking-widest flex items-center gap-1.5 mb-2">
                               <Star size={12} /> Elegir por defecto
                             </label>
-                            <select
-                              value={formData.opciones.defaults[tipo === 'tamanos' ? 'tamano' : 'leche']}
-                              disabled={isSubmitting}
-                              onChange={(e) => setFormData(prev => ({
+                            <CustomSelectDropdown
+                              value={formData.opciones.defaults[defaultKey] || ''}
+                              onChange={(val) => setFormData(prev => ({
                                 ...prev,
                                 opciones: {
                                   ...prev.opciones,
                                   defaults: {
                                     ...prev.opciones.defaults,
-                                    [tipo === 'tamanos' ? 'tamano' : 'leche']: e.target.value
+                                    [defaultKey]: val
                                   }
                                 }
                               }))}
-                              className="w-full p-2.5 rounded-lg bg-white dark:bg-gray-900 lya:bg-lya-surface border border-orange-200 dark:border-orange-500/30 lya:border-lya-primary/30 outline-none text-xs font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text disabled:opacity-60"
-                            >
-                              <option value="">-- Sin predeterminar --</option>
-                              {optsSeleccionadas.map(s => (
-                                <option key={s.nombre} value={s.nombre}>{s.nombre}</option>
-                              ))}
-                            </select>
+                              options={defaultOptions}
+                              placeholder="-- Sin predeterminar --"
+                              disabled={isSubmitting}
+                            />
                           </div>
                         )}
                       </div>

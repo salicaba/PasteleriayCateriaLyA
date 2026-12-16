@@ -1,5 +1,6 @@
 // frontend/src/components/CustomSelectDropdown.jsx
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronDown } from 'lucide-react';
 
@@ -13,15 +14,38 @@ export const CustomSelectDropdown = ({
   disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 0, openUp: false });
   const containerRef = useRef(null);
+  const buttonRef = useRef(null);
+  const menuRef = useRef(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
+
+  const updatePosition = useCallback(() => {
+    if (!buttonRef.current) return;
+    const rect = buttonRef.current.getBoundingClientRect();
+    const estimatedMenuHeight = Math.min(options.length * 40 + 16, 264);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const openUp = spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow;
+
+    setMenuStyle({
+      top: openUp ? rect.top - 8 : rect.bottom + 8,
+      left: rect.left,
+      width: rect.width,
+      openUp,
+    });
+  }, [options.length]);
 
   useEffect(() => {
     if (!isOpen) return;
 
+    updatePosition();
+
     const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
+      const clickedInsideButton = containerRef.current && containerRef.current.contains(e.target);
+      const clickedInsideMenu = menuRef.current && menuRef.current.contains(e.target);
+      if (!clickedInsideButton && !clickedInsideMenu) {
         setIsOpen(false);
       }
     };
@@ -30,17 +54,27 @@ export const CustomSelectDropdown = ({
       if (e.key === 'Escape') setIsOpen(false);
     };
 
+    const handleReposition = () => {
+      updatePosition();
+    };
+
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [isOpen]);
+  }, [isOpen, updatePosition]);
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
+        ref={buttonRef}
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen((prev) => !prev)}
@@ -70,38 +104,50 @@ export const CustomSelectDropdown = ({
         />
       </button>
 
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="absolute left-0 right-0 mt-2 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-2xl shadow-xl shadow-gray-900/10 dark:shadow-black/40 border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 py-1.5 z-[90] max-h-64 overflow-y-auto custom-scrollbar"
-          >
-            {options.map((opt) => {
-              const isSelected = opt.value === value;
-              return (
-                <button
-                  key={String(opt.value)}
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.value);
-                    setIsOpen(false);
-                  }}
-                  className={`w-full text-left px-4 py-2.5 text-xs sm:text-sm transition-colors flex items-center justify-between gap-2 outline-none ${
-                    isSelected
-                      ? 'bg-orange-50 dark:bg-orange-900/25 lya:bg-lya-primary/15 text-orange-600 dark:text-orange-400 lya:text-lya-primary font-black'
-                      : 'text-gray-700 dark:text-gray-200 lya:text-lya-text font-bold md:hover:bg-gray-50 dark:md:hover:bg-gray-800/70 lya:md:hover:bg-lya-bg'
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                </button>
-              );
-            })}
-          </motion.div>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isOpen && (
+              <motion.div
+                ref={menuRef}
+                initial={{ opacity: 0, y: menuStyle.openUp ? 6 : -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: menuStyle.openUp ? 6 : -6, scale: 0.98 }}
+                transition={{ duration: 0.15, ease: 'easeOut' }}
+                style={{
+                  position: 'fixed',
+                  top: menuStyle.top,
+                  left: menuStyle.left,
+                  width: menuStyle.width,
+                  transform: menuStyle.openUp ? 'translateY(-100%)' : undefined,
+                }}
+                className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-2xl shadow-xl shadow-gray-900/10 dark:shadow-black/40 border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 py-1.5 z-[9999] max-h-64 overflow-y-auto custom-scrollbar"
+              >
+                {options.map((opt) => {
+                  const isSelected = opt.value === value;
+                  return (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => {
+                        onChange(opt.value);
+                        setIsOpen(false);
+                      }}
+                      className={`w-full text-left px-4 py-2.5 text-xs sm:text-sm transition-colors flex items-center justify-between gap-2 outline-none ${
+                        isSelected
+                          ? 'bg-orange-50 dark:bg-orange-900/25 lya:bg-lya-primary/15 text-orange-600 dark:text-orange-400 lya:text-lya-primary font-black'
+                          : 'text-gray-700 dark:text-gray-200 lya:text-lya-text font-bold md:hover:bg-gray-50 dark:md:hover:bg-gray-800/70 lya:md:hover:bg-lya-bg'
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 };

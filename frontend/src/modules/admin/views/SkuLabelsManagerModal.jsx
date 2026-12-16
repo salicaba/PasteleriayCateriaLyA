@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import logoLya from '../../../assets/logo.jpeg';
 import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import {
   getDefaultSelectionForProduct,
   calculateCustomizedDetails,
@@ -315,6 +316,17 @@ export const SkuLabelsManagerModal = ({
   // Sub-modal en Etiquetas Carta para elegir qué SKUs imprimir de un producto con varios SKUs
   const [pickerProductId, setPickerProductId] = useState(null);
 
+  // ESCÁNER DE CÓDIGO DE BARRAS PARA BUSCAR SKUs EN CONTROL DE SKUs Y ETIQUETAS
+  useBarcodeScanner({
+    enabled: isOpen && !isLoading && !customModalProduct && !pickerProductId,
+    onScan: (scannedCode) => {
+      const cleanCode = String(scannedCode || '').trim().replace(/'/g, '-');
+      if (cleanCode) {
+        setSearchTerm(cleanCode);
+      }
+    },
+  });
+
   const activeProducts = useMemo(() => {
     return products
       .filter((p) => p.isActive !== false && p.disponible !== false)
@@ -372,7 +384,7 @@ export const SkuLabelsManagerModal = ({
   }, [activeProducts, entriesByProductId]);
 
   const filteredSkuProducts = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim().toLowerCase().replace(/'/g, '-');
     return activeProducts.filter((p) => {
       const name = (p.name || p.nombre || '').toLowerCase();
       const baseSku = (p.sku || '').toLowerCase();
@@ -389,7 +401,7 @@ export const SkuLabelsManagerModal = ({
   }, [activeProducts, searchTerm, selectedCategory, skuFilter]);
 
   const labelEligibleProducts = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim().toLowerCase().replace(/'/g, '-');
     return activeProducts.filter((p) => {
       const entries = entriesByProductId[p.id] || [];
       if (entries.length === 0) return false;
@@ -999,19 +1011,27 @@ export const SkuLabelsManagerModal = ({
               {/* Fila 1: Buscador + Categoría */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative flex-1 min-w-0">
-                  <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" />
+                  <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Buscar por nombre de producto o código SKU..."
-                    className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchTerm.trim()) {
+                        e.preventDefault();
+                        const clean = searchTerm.trim().replace(/'/g, '-');
+                        if (clean !== searchTerm) setSearchTerm(clean);
+                      }
+                    }}
+                    placeholder="Buscar o escanear producto o código SKU..."
+                    className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-normal text-gray-800 dark:text-white lya:text-lya-text placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40 outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
                   />
                   {searchTerm && (
                     <button
                       type="button"
                       onClick={() => setSearchTerm('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 rounded-full"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                      title="Limpiar búsqueda"
                     >
                       <X size={15} />
                     </button>

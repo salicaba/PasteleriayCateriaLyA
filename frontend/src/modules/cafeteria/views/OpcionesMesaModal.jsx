@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ArrowRightLeft, AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
 
 export const OpcionesMesaModal = ({ isOpen, onClose, mesa, todasLasMesas, onUnir }) => {
   const [mesaDestino, setMesaDestino] = useState('');
@@ -19,6 +20,11 @@ export const OpcionesMesaModal = ({ isOpen, onClose, mesa, todasLasMesas, onUnir
 
   // Filtramos todas las mesas excepto la actual
   const mesasDisponibles = todasLasMesas.filter(m => m.id !== mesa.id);
+
+  const mesaOptions = mesasDisponibles.map(m => ({
+    value: String(m.id),
+    label: `Mesa #${m.numero} ${m.estado === 'ocupada' ? `(Ocupada: $${m.total?.toFixed(2)})` : '(Vacía)'}`,
+  }));
 
   const showError = (msg) => {
     setErrorMessage(msg);
@@ -108,21 +114,13 @@ export const OpcionesMesaModal = ({ isOpen, onClose, mesa, todasLasMesas, onUnir
                 </div>
               ) : (
                 <div className="space-y-5">
-                  <div className="relative">
-                    <select 
-                      value={mesaDestino} 
-                      onChange={(e) => setMesaDestino(e.target.value)}
-                      disabled={isProcessing}
-                      className="w-full p-4 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border-2 border-gray-100 dark:border-gray-800 lya:border-lya-border/40 rounded-2xl outline-none focus:ring-4 focus:ring-blue-500/10 lya:focus:ring-lya-secondary/20 focus:border-blue-500 dark:focus:border-blue-500 lya:focus:border-lya-secondary text-gray-900 dark:text-white lya:text-lya-text font-bold shadow-inner transition-all disabled:opacity-50 cursor-pointer"
-                    >
-                      <option value="" disabled>-- Seleccionar Mesa Destino --</option>
-                      {mesasDisponibles.map(m => (
-                        <option key={m.id} value={m.id}>
-                          Mesa #{m.numero} {m.estado === 'ocupada' ? `(Ocupada: $${m.total?.toFixed(2)})` : '(Vacía)'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <CustomSelectDropdown
+                    value={mesaDestino}
+                    onChange={(val) => setMesaDestino(val)}
+                    options={mesaOptions}
+                    placeholder="-- Seleccionar Mesa Destino --"
+                    disabled={isProcessing}
+                  />
                   
                   <div className="flex gap-3 w-full pt-2">
                     <button 
@@ -162,4 +160,4 @@ export const OpcionesMesaModal = ({ isOpen, onClose, mesa, todasLasMesas, onUnir
       )}
     </AnimatePresence>
   );
-}
+};

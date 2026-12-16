@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, Loader2, AlertCircle } from 'lucide-react';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
 
 const OpcionesCancelacionModal = ({ isOpen, onClose, cuentas, onConfirmar }) => {
   const [tipoCancelacion, setTipoCancelacion] = useState('mesa');
@@ -13,6 +14,11 @@ const OpcionesCancelacionModal = ({ isOpen, onClose, cuentas, onConfirmar }) => 
 
   const hasMultipleAccounts = cuentas?.length > 1;
   const isTakeawayGeneral = !hasMultipleAccounts && cuentas?.[0] === 'General';
+
+  const cuentaOptions = (cuentas || []).map((acc) => ({
+    value: acc,
+    label: `Cuenta: ${acc.split(' | ')[0]}`,
+  }));
 
   // 🔥 FIX 1: INICIALIZACIÓN CONTROLADA
   // Este efecto SOLO corre cuando el modal se abre. Evita el "Aggressive State Reset"
@@ -180,17 +186,13 @@ const OpcionesCancelacionModal = ({ isOpen, onClose, cuentas, onConfirmar }) => 
                           <label className="text-[10px] font-black text-gray-400 dark:text-gray-500 lya:text-lya-text/50 uppercase tracking-widest ml-1 mb-1.5 block">
                             ¿Qué cuenta eliminarás?
                           </label>
-                          <select
+                          <CustomSelectDropdown
                             value={cuentaSeleccionada}
-                            onChange={(e) => setCuentaSeleccionada(e.target.value)}
+                            onChange={(val) => setCuentaSeleccionada(val)}
+                            options={cuentaOptions}
+                            placeholder="Seleccione..."
                             disabled={isProcessing}
-                            className="w-full bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg text-gray-900 dark:text-white lya:text-lya-text text-sm rounded-2xl p-4 outline-none focus:ring-4 focus:ring-red-500/10 transition-all border-2 border-gray-100 dark:border-gray-800 lya:border-lya-border/40 focus:border-red-500 dark:focus:border-red-500 lya:focus:border-red-400 font-bold shadow-inner disabled:opacity-50 cursor-pointer"
-                          >
-                            {!cuentaSeleccionada && <option value="" disabled>Seleccione...</option>}
-                            {cuentas?.map(acc => (
-                              <option key={acc} value={acc}>Cuenta: {acc.split(' | ')[0]}</option>
-                            ))}
-                          </select>
+                          />
                         </div>
                       </motion.div>
                     )}

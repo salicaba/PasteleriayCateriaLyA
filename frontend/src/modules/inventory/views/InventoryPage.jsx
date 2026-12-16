@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PackagePlus, Search, AlertCircle, Boxes, Loader2, CheckCircle2, TrendingUp, History, Calendar, Wallet, ChevronDown, Activity, Trash2, ArchiveRestore, X, AlertTriangle } from 'lucide-react';
 import { useInventoryController } from '../controllers/useInventoryController';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { socket } from '../../../api/socket';
 import NewItemModal from './NewItemModal';
 import ItemDetailsModal from './ItemDetailsModal';
@@ -94,6 +95,35 @@ export default function InventoryPage() {
   const selectedItem = selectedItemId
     ? inventory.find((i) => String(i.id) === String(selectedItemId)) || null
     : null;
+
+  // 🔥 ESCÁNER DE CÓDIGO DE BARRAS PARA ALMACÉN (Abre ficha si coincide el SKU exacto o filtra)
+  const handleBarcodeLookup = (rawCode) => {
+    const cleanCode = String(rawCode || '').trim().replace(/'/g, '-');
+    if (!cleanCode) return;
+
+    const exactMatch = inventory.find(
+      (item) => item.sku && String(item.sku).trim().toLowerCase() === cleanCode.toLowerCase()
+    );
+
+    if (exactMatch) {
+      setSearchTerm('');
+      setSelectedItemId(exactMatch.id);
+    } else {
+      setSearchTerm(cleanCode);
+    }
+  };
+
+  useBarcodeScanner({
+    enabled:
+      activeTab === 'catalog' &&
+      !isLoading &&
+      !isFullScreenLoader &&
+      !isModalOpen &&
+      !selectedItemId &&
+      !isTrashOpen &&
+      !cancelModal.isOpen,
+    onScan: handleBarcodeLookup,
+  });
 
   // 🔥 Si otro equipo elimina el insumo que estaba abierto en el modal, cerramos limpio
   useEffect(() => {
@@ -213,9 +243,10 @@ export default function InventoryPage() {
     }
   };
 
+  const normalizedSearch = searchTerm.trim().toLowerCase().replace(/'/g, '-');
   const filteredInventory = inventory.filter(item => 
-    item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (item.sku && item.sku.toLowerCase().includes(searchTerm.toLowerCase()))
+    item.name.toLowerCase().includes(normalizedSearch) ||
+    (item.sku && item.sku.toLowerCase().includes(normalizedSearch))
   );
 
   const currentTotalWarehouseValue = inventory.reduce((total, item) => {
@@ -349,14 +380,30 @@ export default function InventoryPage() {
 
                   <div className="p-6 shrink-0 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex flex-col sm:flex-row gap-4 justify-between items-center bg-white dark:bg-gray-900 lya:bg-lya-surface transition-colors">
                     <div className="relative w-full sm:w-80 shrink-0">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={18} />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" size={18} />
                       <input 
                         type="text" 
-                        placeholder="Buscar insumo por nombre o SKU..." 
+                        placeholder="Buscar o escanear nombre o SKU..." 
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/50 rounded-xl pl-10 pr-4 py-3 text-sm outline-none focus:ring-2 focus:ring-blue-500/20 lya:focus:ring-lya-secondary/50 text-gray-800 dark:text-white lya:text-lya-text transition-all" 
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && searchTerm.trim()) {
+                            e.preventDefault();
+                            handleBarcodeLookup(searchTerm);
+                          }
+                        }}
+                        className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/50 rounded-xl pl-10 pr-9 py-3 text-sm font-normal placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40 outline-none focus:ring-2 focus:ring-blue-500/20 lya:focus:ring-lya-secondary/50 text-gray-800 dark:text-white lya:text-lya-text transition-all" 
                       />
+                      {searchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchTerm('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                          title="Limpiar búsqueda"
+                        >
+                          <X size={15} />
+                        </button>
+                      )}
                     </div>
                     <motion.button 
                       whileTap={{ scale: 0.95 }}

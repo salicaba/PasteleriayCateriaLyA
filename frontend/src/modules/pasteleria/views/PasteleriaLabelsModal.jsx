@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import logoLya from '../../../assets/logo.jpeg';
 import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { usePasteleriaConfig } from '../controllers/usePasteleriaConfig';
 import {
   crearLoteVitrinaReal,
@@ -261,6 +262,17 @@ export const PasteleriaLabelsModal = ({
   const [showCancelSobrantesConfirm, setShowCancelSobrantesConfirm] = useState(false);
   const [isCancellingSobrantes, setIsCancellingSobrantes] = useState(false);
 
+  // ESCÁNER DE CÓDIGO DE BARRAS PARA FILTRAR PEDIDOS (PED-...) EN ETIQUETAS
+  useBarcodeScanner({
+    enabled: isOpen && activeTab === 'orders' && !showCancelSobrantesConfirm,
+    onScan: (scannedCode) => {
+      const cleanCode = String(scannedCode || '').trim().replace(/'/g, '-');
+      if (cleanCode) {
+        setSearchTerm(cleanCode);
+      }
+    },
+  });
+
   // Catálogos normalizados desde usePasteleriaConfig
   const configCategorias = useMemo(() => normalizeStringArray(config?.categorias), [config]);
   const configTamanos = useMemo(() => normalizeStringArray(config?.tamanos), [config]);
@@ -401,7 +413,7 @@ export const PasteleriaLabelsModal = ({
 
   // Pedidos filtrados en Pestaña 1 (SIEMPRE únicamente sin entregar ni cancelar)
   const filteredOrders = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim().toLowerCase().replace(/'/g, '-');
     return activeOrders
       .map((pedido) => ({ pedido, meta: extractOrderLabelMeta(pedido) }))
       .filter(({ pedido, meta }) => {
@@ -952,19 +964,27 @@ export const PasteleriaLabelsModal = ({
               {/* Fila 1: Buscador + Categoría */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative flex-1 min-w-0">
-                  <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" />
+                  <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Buscar por cliente, folio PED-, sabor o tamaño..."
-                    className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchTerm.trim()) {
+                        e.preventDefault();
+                        const clean = searchTerm.trim().replace(/'/g, '-');
+                        if (clean !== searchTerm) setSearchTerm(clean);
+                      }
+                    }}
+                    placeholder="Buscar o escanear folio PED-, cliente, sabor..."
+                    className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-normal text-gray-800 dark:text-white lya:text-lya-text placeholder:font-normal placeholder:text-gray-400 dark:placeholder:text-gray-500 lya:placeholder:text-lya-text/40 outline-none focus:border-orange-500 lya:focus:border-lya-primary transition-colors"
                   />
                   {searchTerm && (
                     <button
                       type="button"
                       onClick={() => setSearchTerm('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 rounded-full"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 lya:text-lya-text/40 lya:md:hover:text-lya-text rounded-full transition-colors"
+                      title="Limpiar búsqueda"
                     >
                       <X size={15} />
                     </button>
@@ -1282,7 +1302,7 @@ export const PasteleriaLabelsModal = ({
                     {/* 1. Categoría (Multi-selección igual que Tamaño y Sabores) */}
                     <div>
                       <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-2">
-                        1. Categoría *
+1. Categoría *
                       </label>
                       {configCategorias.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1361,7 +1381,7 @@ export const PasteleriaLabelsModal = ({
                     {/* 2. Tamaño / Porciones */}
                     <div>
                       <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-2">
-                        2. Tamaño / Porciones
+2. Tamaño / Porciones
                       </label>
                       {configTamanos.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1440,7 +1460,7 @@ export const PasteleriaLabelsModal = ({
                     {/* 3. Sabores */}
                     <div>
                       <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-2">
-                        3. Sabores / Relleno
+3. Sabores / Relleno
                       </label>
                       {configSabores.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mb-2">
@@ -1520,7 +1540,7 @@ export const PasteleriaLabelsModal = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-1.5">
-                          4. Precio unitario ($) *
+4. Precio unitario ($) *
                         </label>
                         <input
                           type="number"
@@ -1535,7 +1555,7 @@ export const PasteleriaLabelsModal = ({
 
                       <div>
                         <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-1.5">
-                          5. Cantidad de piezas (1-100) *
+5. Cantidad de piezas (1-100) *
                         </label>
                         <div className="flex items-center gap-2">
                           <button

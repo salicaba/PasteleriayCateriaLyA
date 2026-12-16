@@ -13,6 +13,13 @@ import { SortableOptionItem } from './SortableOptionItem';
 import { PromotionsManagerTab } from './PromotionsManagerTab';
 import { SkuLabelsManagerModal } from './SkuLabelsManagerModal';
 import { parseCustomSkus } from '../../../utils/skuBarcodeHelper';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+
+const OPTION_TYPE_OPTIONS = [
+  { value: 'tamanos', label: 'Tamaño' },
+  { value: 'leches', label: 'Leche' },
+  { value: 'extras', label: 'Extra' },
+];
 
 const StatCard = ({ title, value, icon: Icon, borderClass, iconColors, onClick, isActive }) => (
   <div 
@@ -518,11 +525,11 @@ export const MenuManagerPage = () => {
                 </div>
 
                 <div className="p-6 bg-white dark:bg-gray-900 lya:bg-lya-surface grid grid-cols-1 md:grid-cols-4 gap-3 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shadow-sm z-10">
-                  <select value={newOpt.tipo} onChange={e => setNewOpt({...newOpt, tipo: e.target.value})} className="p-3 rounded-xl bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg dark:text-white lya:text-lya-text border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 outline-none font-bold text-sm focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-secondary focus:border-transparent transition-all">
-                    <option value="tamanos">Tamaño</option>
-                    <option value="leches">Leche</option>
-                    <option value="extras">Extra</option>
-                  </select>
+                  <CustomSelectDropdown
+                    value={newOpt.tipo}
+                    onChange={(val) => setNewOpt({ ...newOpt, tipo: val })}
+                    options={OPTION_TYPE_OPTIONS}
+                  />
                   <input type="text" placeholder="Nombre (Ej: Deslactosada)" value={newOpt.nombre} onChange={e => setNewOpt({...newOpt, nombre: e.target.value})} className="md:col-span-2 p-3 rounded-xl bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg dark:text-white lya:text-lya-text border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 outline-none text-sm focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-secondary focus:border-transparent transition-all" onKeyDown={e => { if(e.key === 'Enter' && newOpt.nombre.trim()){ saveGlobalOption(newOpt.tipo, newOpt.nombre, newOpt.precio); setNewOpt({...newOpt, nombre: '', precio: 0}); } }} />
                   <button
                     type="button"
