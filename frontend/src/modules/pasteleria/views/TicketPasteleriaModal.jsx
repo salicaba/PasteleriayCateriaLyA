@@ -84,6 +84,10 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
 
   const costoTotalNum = parseFloat(pedido.costoTotal) || 0;
 
+  const categoriaFormateada = Array.isArray(pedido.categoria)
+    ? (pedido.categoria.map((c) => String(c || '').trim()).filter(Boolean).join(' / ') || 'Pastel')
+    : (String(pedido.categoria || '').trim() || 'Pastel');
+
   const handleWhatsAppClick = () => {
     if (phoneNumber.trim().length < 10) {
       toast.error('Por favor, ingresa un número de celular válido a 10 dígitos.');
@@ -210,7 +214,7 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
 
                       <div className="border-t border-b border-dashed border-gray-300 py-4 mb-4 space-y-3">
                         <p className="font-bold text-black">Detalles del Pedido:</p>
-                        <p className="text-xs text-gray-700"><span className="text-gray-500">Categoría:</span> <span className="font-bold">{pedido.categoria || 'Pastel'}</span></p>
+                        <p className="text-xs text-gray-700"><span className="text-gray-500">Categoría:</span> <span className="font-bold">{categoriaFormateada}</span></p>
                         {pedido.porciones?.length > 0 && <p className="text-xs text-gray-700"><span className="text-gray-500">Tamaño:</span> {Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : pedido.porciones}</p>}
                         {pedido.saborPan?.length > 0 && <p className="text-xs text-gray-700"><span className="text-gray-500">Sabores:</span> {Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : pedido.saborPan}</p>}
                         <p className="text-xs mt-2 italic text-gray-600">"{pedido.descripcion || 'Sin descripción adicional'}"</p>

@@ -1,15 +1,15 @@
 // src/modules/admin/views/settings-tabs/AccountsTab.jsx
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom'; // 🚀 IMPORTACIÓN CLAVE PARA CUBRIR TODA LA PANTALLA
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Landmark, Plus, Trash2, Edit2, Check, Download, 
   Sliders, Info, MessageCircle, Save, Loader2, QrCode, Maximize, X, Link as LinkIcon, Copy 
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react'; // 🚀 IMPORTACIÓN DEL QR
+import { QRCodeSVG } from 'qrcode.react';
 import client from '../../../../api/client';
 import { socket } from '../../../../api/socket';
-import html2pdf from 'html2pdf.js';
+import { AccountsLabelsModal } from './AccountsLabelsModal';
 
 export const AccountsTab = ({ showNotification, globalScroll }) => {
   const [accounts, setAccounts] = useState([]);
@@ -25,17 +25,14 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ id: '', bank_name: '', account_number: '', account_holder: '', clabe: '' });
 
-  const [showPrintModal, setShowPrintModal] = useState(false);
-  const [printQuantity, setPrintQuantity] = useState(2);
-  const [isPrinting, setIsPrinting] = useState(false);
+  // Modal unificado de Etiquetas en Hoja Carta (QR, Cuentas y Combo)
+  const [showLabelsModal, setShowLabelsModal] = useState(false);
 
-  // 🚀 ESTADOS PARA EL QR Y COPIADO DE ENLACE
+  // Estados para vista previa de QR y copiado de enlace
   const [previewQR, setPreviewQR] = useState(false);
-  const [isPrintingQR, setIsPrintingQR] = useState(false);
   const [copiedTransferLink, setCopiedTransferLink] = useState(false);
   const copyTimeoutRef = useRef(null);
 
-  // 🔥 Refs para no pisar el input de WhatsApp si el usuario está escribiendo en ese momento
   const isWhatsappFocusedRef = useRef(false);
   const editingIdRef = useRef(null);
   const accountToDeleteRef = useRef(null);
@@ -49,7 +46,6 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
     };
   }, []);
 
-  // 🚀 OBTENER DOMINIO PARA EL QR
   const baseUrl = import.meta.env.VITE_CLIENT_URL || window.location.origin;
   const displayBaseUrl = baseUrl.replace(/^https?:\/\//, '');
 
@@ -76,7 +72,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
     fetchAccountsData(true);
   }, []);
 
-  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Sin doble render por eco propio)
+  // SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO
   useEffect(() => {
     const handleConfigUpdate = (updates) => {
       if (!updates) return;
@@ -232,60 +228,6 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
     }
   };
 
-  const executeDownloadPDF = async () => {
-    const cantidad = parseInt(printQuantity);
-    if (isNaN(cantidad) || cantidad <= 0) return;
-    
-    setIsPrinting(true);
-    
-    try {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      
-      const element = document.getElementById('pdf-accounts-container');
-      
-      const opt = {
-        margin:       10,
-        filename:     'Cuentas_Bancarias_Lya.pdf',
-        image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak:    { mode: ['avoid-all', 'css', 'legacy'] }
-      };
-
-      await html2pdf().set(opt).from(element).save();
-      
-      setShowPrintModal(false);
-      showNotification('success', "PDF generado y descargado correctamente");
-      
-    } catch (error) {
-      showNotification('error', "Ocurrió un error al generar el PDF");
-    } finally {
-      setIsPrinting(false);
-    }
-  };
-
-  // 🚀 DESCARGA EXCLUSIVA DEL QR DE TRANSFERENCIAS
-  const executeDownloadQR = async () => {
-    setIsPrintingQR(true);
-    try {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      const element = document.getElementById('pdf-transfer-qr-container');
-      const opt = {
-        margin:       10,
-        filename:     'QR_Transferencias_Lya.pdf',
-        image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
-      };
-      await html2pdf().set(opt).from(element).save();
-      showNotification('success', 'QR descargado correctamente');
-    } catch (error) {
-      showNotification('error', 'Error al generar el QR');
-    } finally {
-      setIsPrintingQR(false);
-    }
-  };
-
   if (fetching) {
     return (
       <div className="h-full w-full flex-1 flex flex-col items-center justify-center">
@@ -314,21 +256,34 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
       transition={{ duration: 0.25, ease: "easeOut" }}
       className={globalScroll ? 'w-full flex flex-col space-y-6' : 'h-full w-full flex-1 flex flex-col overflow-hidden'}
     >
-      <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-start gap-4 ${globalScroll ? '' : 'mb-6 z-10'}`}>
-        <div className="bg-emerald-500 lya:bg-lya-primary p-4 rounded-[1.5rem] text-white shadow-lg shrink-0">
-          <Landmark size={32} />
+      {/* ENCABEZADO PRINCIPAL CON ACCESO ÚNICO A ETIQUETAS Y QR */}
+      <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col lg:flex-row items-center justify-between gap-4 ${globalScroll ? '' : 'mb-6 z-10'}`}>
+        <div className="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+          <div className="bg-emerald-500 lya:bg-lya-primary p-4 rounded-[1.5rem] text-white shadow-lg shrink-0">
+            <Landmark size={32} />
+          </div>
+          <div className="text-center sm:text-left min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white lya:text-lya-text tracking-tight leading-none">Cuentas Bancarias</h1>
+            <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-2 text-justify sm:text-left">
+              Gestión de cuentas y CLABEs para procesar pagos por transferencia en <strong>𝓛𝔂𝓪</strong>.
+            </p>
+          </div>
         </div>
-        <div className="text-center sm:text-left flex-1">
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white lya:text-lya-text tracking-tight leading-none">Cuentas Bancarias</h1>
-          <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-2 text-justify sm:text-left">
-            Gestión de cuentas y CLABEs para procesar pagos por transferencia en <strong>𝓛𝔂𝓪</strong>.
-          </p>
-        </div>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.95 }}
+          onClick={() => setShowLabelsModal(true)}
+          className="w-full lg:w-auto flex justify-center items-center gap-2 px-5 py-3.5 rounded-[2rem] font-bold transition-all shadow-sm border border-orange-200/80 dark:border-orange-800/50 lya:border-lya-primary/30 md:hover:shadow-md bg-orange-50 md:hover:bg-orange-100 dark:bg-orange-900/25 dark:md:hover:bg-orange-900/40 lya:bg-lya-primary/15 lya:md:hover:bg-lya-primary/25 text-orange-600 dark:text-orange-400 lya:text-lya-primary select-none touch-manipulation outline-none shrink-0"
+        >
+          <Download size={18} className="pointer-events-none" />
+          <span className="tracking-wide text-sm pointer-events-none whitespace-nowrap">Etiquetas y QR</span>
+        </motion.button>
       </div>
 
       <div className={`flex-1 w-full relative ${globalScroll ? 'space-y-6' : 'overflow-y-auto custom-scrollbar pr-1 sm:pr-2 pb-4 space-y-6'}`}>
         
-        {/* 🚀 CONFIGURACIÓN: GRID PARA WHATSAPP Y QR DE TRANSFERENCIAS */}
+        {/* CONFIGURACIÓN: GRID PARA WHATSAPP Y QR DE TRANSFERENCIAS */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           
           {/* Tarjeta de WhatsApp */}
@@ -368,7 +323,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
             </div>
           </motion.div>
 
-          {/* 🚀 TARJETA: QR DE TRANSFERENCIAS + COPIAR ENLACE */}
+          {/* TARJETA: QR DE TRANSFERENCIAS + COPIAR ENLACE */}
           <motion.div 
             whileHover={{ y: -2, scale: 1.01 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
@@ -384,25 +339,16 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   QR Inteligente para que los clientes escaneen y copien directamente los números de cuenta en sus celulares.
                 </p>
               </div>
-              <div className="w-full sm:w-auto flex items-center justify-center gap-2 shrink-0">
-                <motion.button 
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setPreviewQR(true)}
-                  className="flex-1 sm:flex-none h-[52px] px-4 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-700 dark:text-gray-200 lya:text-lya-text rounded-2xl font-bold md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors flex items-center justify-center gap-2 outline-none"
-                  title="Pantalla Completa"
-                >
-                  <Maximize size={20} />
-                </motion.button>
-                <motion.button 
-                  whileTap={!isPrintingQR ? { scale: 0.95 } : {}}
-                  onClick={executeDownloadQR} 
-                  disabled={isPrintingQR}
-                  className="flex-1 sm:flex-none h-[52px] px-4 bg-orange-500 md:hover:bg-orange-600 lya:bg-lya-secondary lya:md:hover:bg-lya-secondary/90 text-white rounded-2xl font-bold transition-colors shadow-md shadow-orange-500/30 lya:shadow-lya-secondary/30 flex items-center justify-center gap-2 disabled:opacity-50 outline-none" 
-                  title="Descargar QR en PDF"
-                >
-                  {isPrintingQR ? <Loader2 className="animate-spin w-5 h-5"/> : <Download size={20}/>}
-                </motion.button>
-              </div>
+              <motion.button 
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setPreviewQR(true)}
+                className="w-full sm:w-auto h-[52px] px-4 bg-gray-100 dark:bg-gray-700 lya:bg-lya-bg text-gray-700 dark:text-gray-200 lya:text-lya-text rounded-2xl font-bold text-xs md:hover:bg-gray-200 dark:md:hover:bg-gray-600 transition-colors flex items-center justify-center gap-2 outline-none shrink-0"
+                title="Ver QR en Pantalla Completa"
+              >
+                <Maximize size={18} />
+                <span>Ver QR</span>
+              </motion.button>
             </div>
 
             <div className="p-3 pl-3.5 w-full rounded-2xl flex items-center justify-between gap-2 border shadow-sm transition-colors bg-gray-100 dark:bg-gray-900 lya:bg-lya-bg border-gray-200 dark:border-gray-700 lya:border-lya-border/30">
@@ -516,8 +462,7 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   <Info size={18} className="text-gray-300 dark:text-gray-600 lya:text-lya-text/40" />
               </div>
               
-              {/* 🔥 FIX: Contenedor interno relative + flex gap-4 (sin space-y-4 ni transition-all en cards) */}
-              <div className={`pr-2 mb-6 custom-scrollbar ${globalScroll ? '' : 'flex-1 overflow-y-auto'}`}>
+              <div className={`pr-2 custom-scrollbar ${globalScroll ? '' : 'flex-1 overflow-y-auto'}`}>
                 {accounts.length === 0 ? (
                   <motion.div 
                     key="empty-accounts"
@@ -596,68 +541,31 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   </div>
                 )}
               </div>
-
-              <div className="pt-6 border-t border-gray-100 dark:border-gray-700 lya:border-lya-border/20 shrink-0">
-                <motion.button 
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => accounts.length > 0 ? setShowPrintModal(true) : showNotification('error', "No hay cuentas para descargar")}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-4 bg-gray-50 dark:bg-gray-700 lya:bg-lya-bg text-gray-700 dark:text-gray-200 lya:text-lya-text border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 rounded-2xl text-sm font-bold shadow-sm md:hover:bg-gray-100 dark:md:hover:bg-gray-600 transition-colors outline-none"
-                >
-                  <Download size={20} /> Generar PDF de Tickets Físicos
-                </motion.button>
-              </div>
             </div>
           </section>
         </div>
       </div>
 
-      {/* 🚀 CONTENEDOR OCULTO PARA EL PDF DEL TICKET FÍSICO */}
-      <div style={{ height: 0, overflow: 'hidden' }}>
-        <div id="pdf-accounts-container" style={{ width: '700px', backgroundColor: '#ffffff', padding: '30px', boxSizing: 'border-box', margin: '0 auto' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '30px' }}>
-            {Array.from({ length: printQuantity }).map((_, idx) => (
-               <div key={idx} style={{ width: 'calc(50% - 15px)', border: '2px dashed #D4A373', padding: '20px', borderRadius: '15px', textAlign: 'center', backgroundColor: '#ffffff', boxSizing: 'border-box', pageBreakInside: 'avoid' }}>
-                  <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#4A2B29', marginBottom: '5px', fontFamily: 'serif' }}> 𝓛𝔂𝓪 </div>
-                  <div style={{ fontSize: '10px', textTransform: 'uppercase', color: '#888', letterSpacing: '1px', marginBottom: '15px' }}>Datos de Transferencia</div>
-                  {accounts.map((acc, i) => (
-                    <div key={acc.id} style={{ marginBottom: '15px' }}>
-                      <div style={{ fontSize: '16px', fontWeight: '800', color: '#D4A373', margin: '10px 0' }}>{acc.bank_name}</div>
-                      {acc.account_holder && <div style={{ marginBottom: '8px', textAlign: 'left', background: '#f9f9f9', padding: '8px', borderRadius: '8px' }}><span style={{ fontSize: '9px', fontWeight: 'bold', color: '#999', textTransform: 'uppercase', display: 'block' }}>Titular</span><span style={{ fontSize: '13px', fontWeight: 'bold', color: '#333', wordBreak: 'break-all' }}>{acc.account_holder}</span></div>}
-                      <div style={{ marginBottom: '8px', textAlign: 'left', background: '#f9f9f9', padding: '8px', borderRadius: '8px' }}><span style={{ fontSize: '9px', fontWeight: 'bold', color: '#999', textTransform: 'uppercase', display: 'block' }}>Cuenta</span><span style={{ fontSize: '13px', fontWeight: 'bold', color: '#333', wordBreak: 'break-all' }}>{acc.account_number}</span></div>
-                      {acc.clabe && <div style={{ marginBottom: '8px', textAlign: 'left', background: '#f9f9f9', padding: '8px', borderRadius: '8px' }}><span style={{ fontSize: '9px', fontWeight: 'bold', color: '#999', textTransform: 'uppercase', display: 'block' }}>CLABE</span><span style={{ fontSize: '13px', fontWeight: 'bold', color: '#333', wordBreak: 'break-all' }}>{acc.clabe}</span></div>}
-                      {i !== accounts.length - 1 && <hr style={{ border: 0, borderTop: '1px solid #eee', margin: '15px 0' }} />}
-                    </div>
-                  ))}
-                  <div style={{ fontSize: '9px', marginTop: '15px', fontStyle: 'italic', color: '#666', lineHeight: 1.4, background: '#fff5eb', padding: '10px', borderRadius: '8px', border: '1px solid #ffe8cc', textAlign: 'center' }}>
-                    <b>Importante:</b> En el concepto de tu transferencia escribe tu número de <b>Mesa</b> o tu identificador de <b>Llevar</b>.<br/>
-                    {whatsappNumber ? (
-                      <>Envía tu comprobante al WhatsApp <b>{whatsappNumber}</b> o muéstraselo a tu mesero. ¡Gracias!</>
-                    ) : (
-                      'Muestra tu comprobante al mesero. ¡Gracias!'
-                    )}
-                  </div>
-               </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      {/* MODAL UNIFICADO DE IMPRESIÓN EN HOJA CARTA (SOLO QR / SOLO CUENTAS / COMBO) */}
+      {createPortal(
+        <AnimatePresence>
+          {showLabelsModal && (
+            <AccountsLabelsModal
+              isOpen={showLabelsModal}
+              onClose={() => setShowLabelsModal(false)}
+              accounts={accounts}
+              whatsappNumber={whatsappNumber}
+              baseUrl={baseUrl}
+              displayBaseUrl={displayBaseUrl}
+              initialSelection={accounts.length > 0 ? 'combo_all' : 'qr_only'}
+              showNotification={showNotification}
+            />
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
-      {/* 🚀 CONTENEDOR OCULTO PARA EL PDF EXCLUSIVO DEL QR */}
-      <div style={{ height: 0, overflow: 'hidden' }}>
-        <div id="pdf-transfer-qr-container" style={{ width: '700px', backgroundColor: '#ffffff', boxSizing: 'border-box', margin: '0 auto', padding: '40px' }}>
-          <div style={{ border: '2px dashed #D4A373', borderRadius: '20px', padding: '40px', backgroundColor: '#ffffff', textAlign: 'center' }}>
-            <h2 style={{ fontSize: '32px', fontWeight: '900', color: '#4A2B29', margin: '0 0 10px 0', fontFamily: 'serif' }}> 𝓛𝔂𝓪 </h2>
-            <h3 style={{ fontSize: '24px', fontWeight: 'bold', color: '#000', margin: '0 0 5px 0' }}>Datos de Transferencia</h3>
-            <p style={{ fontSize: '16px', color: '#666', fontStyle: 'italic', margin: '0 0 30px 0' }}>"Escanea para copiar los números de cuenta"</p>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '30px' }}>
-               <QRCodeSVG value={`${baseUrl}/transferencias`} size={250} level="Q" bgColor="#ffffff" fgColor="#000000" />
-            </div>
-            <p style={{ fontSize: '14px', fontWeight: 'bold', color: '#000', margin: 0 }}>{displayBaseUrl}/transferencias</p>
-          </div>
-        </div>
-      </div>
-
-      {/* 🚀 MODAL NEO-BENTO DE PANTALLA COMPLETA DEL QR */}
+      {/* MODAL NEO-BENTO DE PANTALLA COMPLETA DEL QR */}
       {createPortal(
         <AnimatePresence>
           {previewQR && (
@@ -710,93 +618,6 @@ export const AccountsTab = ({ showNotification, globalScroll }) => {
                   <span className="text-base text-gray-700 dark:text-gray-300 lya:text-lya-text/80 font-bold tracking-wide text-center truncate">
                     {displayBaseUrl}/transferencias
                   </span>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
-
-      {/* MODAL DE DESCARGA PDF DE TICKETS FÍSICOS */}
-      {createPortal(
-        <AnimatePresence>
-          {showPrintModal && (
-            <motion.div 
-              key="modal-print-pdf" 
-              initial={{ opacity: 0 }} 
-              animate={{ opacity: 1 }} 
-              exit={{ opacity: 0 }} 
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
-            >
-              <div 
-                onClick={(e) => { e.stopPropagation(); if (!isPrinting) setShowPrintModal(false); }} 
-                className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-colors" 
-              />
-              <motion.div 
-                initial={{ scale: 0.9, opacity: 0, y: 20 }} 
-                animate={{ scale: 1, opacity: 1, y: 0 }} 
-                exit={{ scale: 0.9, opacity: 0, y: 20 }} 
-                transition={{ duration: 0.2, ease: "easeOut" }}
-                onClick={(e) => e.stopPropagation()} 
-                className="relative bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-2xl p-10 w-full max-w-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 text-center transform-gpu antialiased"
-              >
-                <div className="mx-auto bg-emerald-500/10 lya:bg-lya-primary/10 w-24 h-24 rounded-full flex items-center justify-center mb-6">
-                  <Download size={40} className="text-emerald-500 lya:text-lya-primary" />
-                </div>
-                
-                <h3 className="text-2xl font-black text-gray-800 dark:text-white lya:text-lya-text mb-2">
-                  Descargar PDF
-                </h3>
-                
-                <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mb-8 text-center leading-relaxed">
-                  ¿Cuántos tickets de datos bancarios deseas generar en el documento?
-                </p>
-                
-                <div className="flex items-center justify-center gap-6 mb-10">
-                  <motion.button 
-                    whileTap={!isPrinting ? { scale: 0.9 } : {}}
-                    onClick={(e) => { e.stopPropagation(); setPrintQuantity(Math.max(1, printQuantity - 1)); }} 
-                    disabled={isPrinting}
-                    className="w-14 h-14 rounded-2xl bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-2xl font-bold dark:text-white lya:text-lya-text flex items-center justify-center md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors disabled:opacity-50 outline-none"
-                  >
-                    -
-                  </motion.button>
-                  <span className="text-4xl font-black dark:text-white lya:text-lya-text w-16 text-center">
-                    {printQuantity}
-                  </span>
-                  <motion.button 
-                    whileTap={!isPrinting ? { scale: 0.9 } : {}}
-                    onClick={(e) => { e.stopPropagation(); setPrintQuantity(printQuantity + 1); }} 
-                    disabled={isPrinting}
-                    className="w-14 h-14 rounded-2xl bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-2xl font-bold dark:text-white lya:text-lya-text flex items-center justify-center md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors disabled:opacity-50 outline-none"
-                  >
-                    +
-                  </motion.button>
-                </div>
-                
-                <div className="flex gap-4">
-                  <motion.button 
-                    whileTap={!isPrinting ? { scale: 0.95 } : {}}
-                    onClick={(e) => { e.stopPropagation(); setShowPrintModal(false); }} 
-                    disabled={isPrinting}
-                    className="flex-1 py-4 font-bold text-gray-500 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-2xl md:hover:bg-gray-100 dark:md:hover:bg-gray-700 transition-colors disabled:opacity-50 outline-none"
-                  >
-                    Cancelar
-                  </motion.button>
-                  <motion.button 
-                    whileTap={!isPrinting ? { scale: 0.95 } : {}}
-                    onClick={(e) => { e.stopPropagation(); executeDownloadPDF(); }} 
-                    disabled={isPrinting}
-                    className="flex-1 py-4 font-bold text-white bg-gray-900 dark:bg-emerald-500 lya:bg-lya-primary rounded-2xl shadow-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 outline-none"
-                  >
-                    {isPrinting ? (
-                      <><Loader2 className="animate-spin" size={18} /> Generando...</>
-                    ) : (
-                      "Descargar"
-                    )}
-                  </motion.button>
                 </div>
               </motion.div>
             </motion.div>

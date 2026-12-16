@@ -10,6 +10,7 @@ import {
   Trash2, Layers, Star, ChevronDown, ChevronUp, Edit2, AlertTriangle
 } from 'lucide-react';
 import logoLya from '../../../assets/logo.jpeg';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
 import {
   getDefaultSelectionForProduct,
   calculateCustomizedDetails,
@@ -994,7 +995,7 @@ export const SkuLabelsManagerModal = ({
         ) : (
           <>
             {/* BARRA DE BÚSQUEDA Y FILTROS (EN 2 FILAS LIMPIAS SIN APACHURRAR) */}
-            <div className="px-5 sm:px-6 md:px-8 py-3.5 bg-gray-50/90 dark:bg-gray-950/90 lya:bg-lya-bg border-b border-gray-200/70 dark:border-gray-800 lya:border-lya-border/30 space-y-2.5 shrink-0">
+            <div className="relative z-30 px-5 sm:px-6 md:px-8 py-3.5 bg-gray-50/90 dark:bg-gray-950/90 lya:bg-lya-bg border-b border-gray-200/70 dark:border-gray-800 lya:border-lya-border/30 space-y-2.5 shrink-0">
               {/* Fila 1: Buscador + Categoría */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative flex-1 min-w-0">
@@ -1017,16 +1018,16 @@ export const SkuLabelsManagerModal = ({
                   )}
                 </div>
 
-                <select
+                <CustomSelectDropdown
                   value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="sm:w-60 px-3.5 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-xs sm:text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer"
-                >
-                  <option value="ALL">Todas las categorías</option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>{cat.name}</option>
-                  ))}
-                </select>
+                  onChange={setSelectedCategory}
+                  icon={Tag}
+                  className="sm:w-60 shrink-0"
+                  options={[
+                    { value: 'ALL', label: 'Todas las categorías' },
+                    ...categories.map((cat) => ({ value: cat.id, label: cat.name })),
+                  ]}
+                />
               </div>
 
               {/* Fila 2: Filtros de estado / Acciones rápidas */}

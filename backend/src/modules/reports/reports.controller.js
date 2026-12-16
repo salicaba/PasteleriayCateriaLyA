@@ -82,7 +82,7 @@ export const getDashboardData = async (req, res) => {
       raw: true
     });
 
-    // 2.5 LISTA DETALLADA DE GASTOS (Para el Excel)
+    // 2.5 LISTA DETALLADA DE GASTOS (Para PDF y Excel)
     const expenseTransactions = await Transaction.findAll({
       where: { ...dateFilter, type: 'EXPENSE', status: 'ACTIVE' },
       attributes: ['id', 'folio', 'expenseCategory', 'description', 'amount', 'createdAt', 'paymentMethod'],
@@ -121,6 +121,7 @@ export const getDashboardData = async (req, res) => {
     const productSales = allProducts.map(product => {
       const saleData = soldItems.find(item => item.productId === product.id);
       return {
+        id: product.id,
         name: product.name,
         departamento: product.departamento,
         cantidad: saleData ? parseInt(saleData.totalQuantity) : 0,
@@ -178,7 +179,7 @@ export const getDashboardData = async (req, res) => {
       count: ticketDiscountsCount
     };
 
-    // 4. Ventas/Rendimiento de Pastelería (Estricto a Pedidos Entregados y su Valor Total)
+    // 4. Ventas/Rendimiento de Pastelería (Consolidado por nombre limpio para evitar duplicados)
     const pasteleriaSalesRaw = await PasteleriaOrder.findAll({
       where: { 
         updatedAt: { [Op.between]: [start, end] },
@@ -193,15 +194,82 @@ export const getDashboardData = async (req, res) => {
       raw: true
     });
 
-    const pasteleriaSales = pasteleriaSalesRaw.map(item => {
-      let cleanName = item.name ? item.name.replace(/[\[\]"']/g, '') : 'Personalizado';
-      return {
-        name: cleanName,
-        departamento: 'PEDIDO PASTELERÍA', // Etiqueta clara
-        cantidad: parseInt(item.cantidad || 0, 10),
-        ingreso: parseFloat(item.ingreso || 0)
+    const normalizePasteleriaCategory = (rawName) => {
+      if (!rawName) return 'Personalizado';
+      const trimmed = String(rawName).trim();
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          const joined = parsed
+            .map((c) => String(c || '').trim())
+            .filter(Boolean)
+            .join(' / ');
+          return joined || 'Personalizado';
+        }
+      } catch {
+        // Pedido antiguo guardado como texto plano
+      }
+      const cleaned = trimmed.replace(/[\[\]"']/g, '').trim();
+      return cleaned || 'Personalizado';
+    };
+
+    const pasteleriaMergedMap = new Map();
+    pasteleriaSalesRaw.forEach((item) => {
+      const cleanName = normalizePasteleriaCategory(item.name);
+      const key = cleanName.toLowerCase();
+      const cant = parseInt(item.cantidad || 0, 10);
+      const ing = parseFloat(item.ingreso || 0);
+
+      if (!pasteleriaMergedMap.has(key)) {
+        pasteleriaMergedMap.set(key, {
+          name: cleanName,
+          departamento: 'PEDIDO PASTELERÍA',
+          cantidad: cant,
+          ingreso: ing,
+        });
+      } else {
+        const existing = pasteleriaMergedMap.get(key);
+        existing.cantidad += cant;
+        existing.ingreso = Number((existing.ingreso + ing).toFixed(2));
+      }
+    });
+
+    const pasteleriaSales = Array.from(pasteleriaMergedMap.values()).sort(
+      (a, b) => b.cantidad - a.cantidad || b.ingreso - a.ingreso
+    );
+
+    // 4.5 Desglose de Pastelería por Origen: Encargos vs Vitrina
+    let pasteleriaByType = [];
+    try {
+      const byTypeRaw = await PasteleriaOrder.findAll({
+        where: {
+          updatedAt: { [Op.between]: [start, end] },
+          estado: 'entregado'
+        },
+        attributes: [
+          'tipoPedido',
+          [fn('COUNT', col('id')), 'cantidad'],
+          [fn('SUM', col('costoTotal')), 'ingreso']
+        ],
+        group: ['tipoPedido'],
+        raw: true
+      });
+
+      const merged = {
+        ENCARGO: { tipo: 'Encargos', cantidad: 0, ingreso: 0 },
+        VITRINA: { tipo: 'Vitrina (Venta Libre)', cantidad: 0, ingreso: 0 }
       };
-    }).sort((a, b) => b.cantidad - a.cantidad);
+
+      byTypeRaw.forEach((row) => {
+        const key = String(row.tipoPedido || '').toUpperCase() === 'VITRINA' ? 'VITRINA' : 'ENCARGO';
+        merged[key].cantidad += parseInt(row.cantidad || 0, 10);
+        merged[key].ingreso += parseFloat(row.ingreso || 0);
+      });
+
+      pasteleriaByType = Object.values(merged).filter((item) => item.cantidad > 0);
+    } catch (typeErr) {
+      console.warn('⚠️ No se pudo agrupar Pastelería por tipoPedido:', typeErr.message);
+    }
 
     // 5. Mermas y Ajustes
     const mermasActual = await InventoryTransaction.findOne({
@@ -275,6 +343,7 @@ export const getDashboardData = async (req, res) => {
         productSales,
         ticketDiscounts,
         pasteleriaSales,
+        pasteleriaByType,
         inventoryStats: inventoryStats, 
         paymentMethods,
         previousKpis: {

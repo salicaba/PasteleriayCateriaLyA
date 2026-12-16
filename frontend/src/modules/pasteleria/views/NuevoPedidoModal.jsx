@@ -7,6 +7,15 @@ import { usePasteleriaConfig } from '../controllers/usePasteleriaConfig';
 import imageCompression from 'browser-image-compression';
 import toast from 'react-hot-toast';
 
+const toDateTimeLocalString = (dateObj) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  const h = String(dateObj.getHours()).padStart(2, '0');
+  const min = String(dateObj.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${h}:${min}`;
+};
+
 export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefinida, pedidoAEditar, isSubmitting }) {
   const { config } = usePasteleriaConfig();
 
@@ -34,6 +43,18 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
 
   const [isCompressing, setIsCompressing] = useState(false);
 
+  // Reloj en tiempo real para bloquear fechas/horas vencidas mientras el modal está abierto
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNowTimestamp(Date.now());
+    const interval = setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [isOpen]);
+
   useEffect(() => {
     if (isOpen) {
       if (pedidoAEditar) {
@@ -41,12 +62,7 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
         if (fechaFormateada) {
           const d = new Date(fechaFormateada);
           if (!isNaN(d.getTime())) {
-            const year = d.getFullYear();
-            const month = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            const hours = String(d.getHours()).padStart(2, '0');
-            const minutes = String(d.getMinutes()).padStart(2, '0');
-            fechaFormateada = `${year}-${month}-${day}T${hours}:${minutes}`;
+            fechaFormateada = toDateTimeLocalString(d);
           }
         }
         setFormData({ 
@@ -59,15 +75,23 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
         setPorcionesTags(Array.isArray(pedidoAEditar.porciones) ? pedidoAEditar.porciones : []);
         setSaboresTags(Array.isArray(pedidoAEditar.saborPan) ? pedidoAEditar.saborPan : []);
       } else {
-        let defaultDate = '';
+        const now = new Date();
+        const defaultFuture = new Date(now.getTime() + 60 * 60 * 1000);
+        let defaultDate = toDateTimeLocalString(defaultFuture);
+
         if (fechaPredefinida) {
-          const year = fechaPredefinida.getFullYear();
-          const month = String(fechaPredefinida.getMonth() + 1).padStart(2, '0');
-          const day = String(fechaPredefinida.getDate()).padStart(2, '0');
-          defaultDate = `${year}-${month}-${day}T12:00`; 
-        } else {
-          const hoy = new Date();
-          defaultDate = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}T12:00`;
+          const predefNoon = new Date(
+            fechaPredefinida.getFullYear(),
+            fechaPredefinida.getMonth(),
+            fechaPredefinida.getDate(),
+            12,
+            0,
+            0,
+            0
+          );
+          if (predefNoon.getTime() > now.getTime()) {
+            defaultDate = toDateTimeLocalString(predefNoon);
+          }
         }
         
         // 🔥 FIX: Buscar el valor por defecto configurado
@@ -135,19 +159,73 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
     }
   };
 
+  // Extracción de Fecha y Hora separadas
+  const datePart = formData.fechaEntrega ? formData.fechaEntrega.split('T')[0] : '';
+  const timePart = formData.fechaEntrega && formData.fechaEntrega.includes('T') ? formData.fechaEntrega.split('T')[1].substring(0, 5) : '';
+
+  // CALCULAR FECHAS MÍNIMAS (Con reloj local exacto en tiempo real)
+  const nowDateObj = new Date(nowTimestamp);
+  const minDateString = `${nowDateObj.getFullYear()}-${String(nowDateObj.getMonth() + 1).padStart(2, '0')}-${String(nowDateObj.getDate()).padStart(2, '0')}`;
+  const nextMinObj = new Date(nowTimestamp + 60 * 1000);
+  const nextMinDateStr = `${nextMinObj.getFullYear()}-${String(nextMinObj.getMonth() + 1).padStart(2, '0')}-${String(nextMinObj.getDate()).padStart(2, '0')}`;
+  const minTimeForToday =
+    nextMinDateStr === minDateString
+      ? `${String(nextMinObj.getHours()).padStart(2, '0')}:${String(nextMinObj.getMinutes()).padStart(2, '0')}`
+      : '23:59';
+
+  const parsedDeliveryDate = datePart && timePart ? new Date(`${datePart}T${timePart}`) : null;
+  const isDateInvalid = !datePart || datePart < minDateString;
+  const isFechaInvalida =
+    !parsedDeliveryDate ||
+    isNaN(parsedDeliveryDate.getTime()) ||
+    parsedDeliveryDate.getTime() <= nowTimestamp;
+  const isTimeInvalid = !timePart || (datePart === minDateString && isFechaInvalida);
+
+  const handleDateChange = (e) => {
+    const nextDate = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      fechaEntrega: nextDate ? `${nextDate}T${timePart || '12:00'}` : ''
+    }));
+  };
+
+  const handleTimeChange = (e) => {
+    const nextTime = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      fechaEntrega: datePart && nextTime ? `${datePart}T${nextTime}` : (datePart ? `${datePart}T` : '')
+    }));
+  };
+
+  const costo = parseFloat(formData.costoTotal) || 0;
+  const anticipo = !pedidoAEditar ? (parseFloat(formData.anticipo) || 0) : 0; 
+  const deuda = Math.max(costo - anticipo, 0);
+
+  // VALIDACIONES ESTRICTAS
+  const isAnticipoExcedido = !pedidoAEditar && anticipo > costo;
+  const isMontoInvalido = !pedidoAEditar && anticipo > 0 && metodoPagoAnticipo === 'efectivo' && (parseFloat(amountReceived) || 0) < anticipo;
+  
+  // 🔥 LÓGICA DE TELÉFONO: Si escribió algo, DEBEN ser exactamente 10 números
+  const isTelefonoInvalido = formData.telefono && formData.telefono.length > 0 && formData.telefono.length !== 10;
+  
+  // Bloqueo de botón maestro
+  const isButtonDisabled = isSubmitting || isCompressing || isMontoInvalido || isAnticipoExcedido || isDateInvalid || isTimeInvalid || isFechaInvalida || isTelefonoInvalido;
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (isCompressing || isTelefonoInvalido) return; 
+    if (isSubmitting || isCompressing || isTelefonoInvalido || isAnticipoExcedido || isMontoInvalido) return;
+
+    // 🔥 VALIDACIÓN EXACTA AL INSTANTE DEL CLIC: Bloquea si la fecha/hora ya pasó
+    const exactNow = Date.now();
+    const localDate = datePart && timePart ? new Date(`${datePart}T${timePart}`) : null;
+    if (!localDate || isNaN(localDate.getTime()) || localDate.getTime() <= exactNow) {
+      setNowTimestamp(exactNow);
+      toast.error('La fecha y hora de entrega ya pasaron. Elige una fecha y hora futura.');
+      return;
+    }
 
     let datosFinales = { ...formData };
-    
-    // 🔥 FIX DE ZONA HORARIA:
-    // Creamos un Date real desde la hora local, y sacamos su ISOString oficial.
-    // Esto asegura que la base de datos lo procese y lo devuelva correctamente.
-    if (formData.fechaEntrega) {
-      const localDate = new Date(formData.fechaEntrega);
-      datosFinales.fechaEntrega = localDate.toISOString();
-    }
+    datosFinales.fechaEntrega = localDate.toISOString();
     
     // Inyectamos las listas múltiples al objeto final
     datosFinales.categoria = categoriasTags;
@@ -159,27 +237,6 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
     }
     onSave(datosFinales);
   };
-
-  // Extracción de Fecha y Hora separadas
-  const datePart = formData.fechaEntrega ? formData.fechaEntrega.split('T')[0] : '';
-  const timePart = formData.fechaEntrega && formData.fechaEntrega.includes('T') ? formData.fechaEntrega.split('T')[1].substring(0, 5) : '';
-
-  // CALCULAR FECHAS MÍNIMAS (Con huso horario local estricto)
-  const nowLocal = new Date();
-  nowLocal.setMinutes(nowLocal.getMinutes() - nowLocal.getTimezoneOffset());
-  
-  const minDateString = nowLocal.toISOString().split('T')[0]; 
-  const minTimeString = nowLocal.toISOString().split('T')[1].substring(0, 5); 
-
-  const isTimeInvalid = datePart === minDateString && timePart < minTimeString;
-  const isFechaInvalida = formData.fechaEntrega < nowLocal.toISOString().slice(0, 16);
-
-  const handleDateChange = (e) => setFormData({ ...formData, fechaEntrega: `${e.target.value}T${timePart || '12:00'}` });
-  const handleTimeChange = (e) => setFormData({ ...formData, fechaEntrega: `${datePart || minDateString}T${e.target.value}` });
-
-  const costo = parseFloat(formData.costoTotal) || 0;
-  const anticipo = !pedidoAEditar ? (parseFloat(formData.anticipo) || 0) : 0; 
-  const deuda = Math.max(costo - anticipo, 0);
 
   const convertToBase64 = (file) => {
     return new Promise((resolve, reject) => {
@@ -277,21 +334,11 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
     </div>
   );
 
-  // VALIDACIONES ESTRICTAS
-  const isAnticipoExcedido = !pedidoAEditar && anticipo > costo;
-  const isMontoInvalido = !pedidoAEditar && anticipo > 0 && metodoPagoAnticipo === 'efectivo' && (parseFloat(amountReceived) || 0) < anticipo;
-  
-  // 🔥 LÓGICA DE TELÉFONO: Si escribió algo, DEBEN ser exactamente 10 números
-  const isTelefonoInvalido = formData.telefono && formData.telefono.length > 0 && formData.telefono.length !== 10;
-  
-  // Bloqueo de botón maestro
-  const isButtonDisabled = isSubmitting || isCompressing || isMontoInvalido || isAnticipoExcedido || isTimeInvalid || isFechaInvalida || isTelefonoInvalido;
-
   return (
     <AnimatePresence>
       {isOpen && (
         <>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={!isButtonDisabled ? onClose : undefined} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40" />
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={!(isSubmitting || isCompressing) ? onClose : undefined} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40" />
           <motion.div initial={{ opacity: 0, scale: 0.95, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 20 }}
             className="fixed inset-0 m-auto w-full max-w-5xl h-fit max-h-[90vh] bg-white dark:bg-gray-900 lya:bg-lya-bg border border-white/20 dark:border-white/10 rounded-[2rem] shadow-2xl z-50 overflow-hidden flex flex-col"
           >
@@ -379,60 +426,69 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
                 <div className="space-y-5">
                   <h3 className="font-bold text-gray-700 dark:text-gray-300 lya:text-lya-text border-b border-gray-200 dark:border-gray-800 lya:border-lya-border/40 pb-2">2. Logística y Finanzas</h3>
                   
-                  <div className="flex gap-4">
-                    <div className="relative flex-1">
-                      <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Fecha de Entrega</label>
-                      {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Fecha */}
-                      <div 
-                        className="relative cursor-pointer"
-                        onClick={() => document.getElementById('nuevo-pedido-date').showPicker()}
-                      >
-                        <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-500 lya:text-lya-primary pointer-events-none z-20" size={20} />
-                        <input 
-                          id="nuevo-pedido-date"
-                          type="date" 
-                          required 
-                          min={minDateString} 
-                          value={datePart} 
-                          onChange={handleDateChange} 
-                          onClick={(e) => e.stopPropagation()}
-                          disabled={isSubmitting || isCompressing} 
-                          className="w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 focus:ring-emerald-500/50 disabled:opacity-50 cursor-pointer font-medium relative z-10
-                            [&::-webkit-calendar-picker-indicator]:opacity-0 
-                            [&::-webkit-calendar-picker-indicator]:absolute 
-                            [&::-webkit-calendar-picker-indicator]:inset-0 
-                            [&::-webkit-calendar-picker-indicator]:w-full 
-                            [&::-webkit-calendar-picker-indicator]:h-full 
-                            [&::-webkit-calendar-picker-indicator]:cursor-pointer" 
-                        />
+                  <div>
+                    <div className="flex gap-4">
+                      <div className="relative flex-1">
+                        <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Fecha de Entrega</label>
+                        {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Fecha */}
+                        <div 
+                          className="relative cursor-pointer"
+                          onClick={() => document.getElementById('nuevo-pedido-date')?.showPicker?.()}
+                        >
+                          <Calendar className={`absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-20 ${isDateInvalid ? 'text-red-500' : 'text-emerald-500 lya:text-lya-primary'}`} size={20} />
+                          <input 
+                            id="nuevo-pedido-date"
+                            type="date" 
+                            required 
+                            min={minDateString} 
+                            value={datePart} 
+                            onChange={handleDateChange} 
+                            onClick={(e) => e.stopPropagation()}
+                            disabled={isSubmitting || isCompressing} 
+                            className={`w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 disabled:opacity-50 cursor-pointer font-medium transition-all relative z-10 ${isDateInvalid ? 'border-red-500 ring-2 ring-red-500/30' : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/40 focus:ring-emerald-500/50'}
+                              [&::-webkit-calendar-picker-indicator]:opacity-0 
+                              [&::-webkit-calendar-picker-indicator]:absolute 
+                              [&::-webkit-calendar-picker-indicator]:inset-0 
+                              [&::-webkit-calendar-picker-indicator]:w-full 
+                              [&::-webkit-calendar-picker-indicator]:h-full 
+                              [&::-webkit-calendar-picker-indicator]:cursor-pointer`} 
+                          />
+                        </div>
+                      </div>
+                      <div className="relative flex-1">
+                        <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Hora de Entrega</label>
+                        {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Hora */}
+                        <div 
+                          className="relative cursor-pointer"
+                          onClick={() => document.getElementById('nuevo-pedido-time')?.showPicker?.()}
+                        >
+                          <Clock className={`absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-20 ${isTimeInvalid ? 'text-red-500' : 'text-emerald-500 lya:text-lya-primary'}`} size={20} />
+                          <input 
+                            id="nuevo-pedido-time"
+                            type="time" 
+                            required 
+                            min={datePart === minDateString ? minTimeForToday : undefined}
+                            value={timePart} 
+                            onChange={handleTimeChange} 
+                            onClick={(e) => e.stopPropagation()}
+                            disabled={isSubmitting || isCompressing} 
+                            className={`w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 disabled:opacity-50 cursor-pointer font-medium transition-all relative z-10 ${isTimeInvalid ? 'border-red-500 ring-2 ring-red-500/30' : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/40 focus:ring-emerald-500/50'}
+                              [&::-webkit-calendar-picker-indicator]:opacity-0 
+                              [&::-webkit-calendar-picker-indicator]:absolute 
+                              [&::-webkit-calendar-picker-indicator]:inset-0 
+                              [&::-webkit-calendar-picker-indicator]:w-full 
+                              [&::-webkit-calendar-picker-indicator]:h-full 
+                              [&::-webkit-calendar-picker-indicator]:cursor-pointer`} 
+                          />
+                        </div>
                       </div>
                     </div>
-                    <div className="relative flex-1">
-                      <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Hora de Entrega</label>
-                      {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Hora */}
-                      <div 
-                        className="relative cursor-pointer"
-                        onClick={() => document.getElementById('nuevo-pedido-time').showPicker()}
-                      >
-                        <Clock className={`absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-20 ${isTimeInvalid ? 'text-red-500' : 'text-emerald-500 lya:text-lya-primary'}`} size={20} />
-                        <input 
-                          id="nuevo-pedido-time"
-                          type="time" 
-                          required 
-                          value={timePart} 
-                          onChange={handleTimeChange} 
-                          onClick={(e) => e.stopPropagation()}
-                          disabled={isSubmitting || isCompressing} 
-                          className={`w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 disabled:opacity-50 cursor-pointer font-medium transition-all relative z-10 ${isTimeInvalid ? 'border-red-500 ring-2 ring-red-500/30' : 'border-gray-200 dark:border-gray-800 focus:ring-emerald-500/50'}
-                            [&::-webkit-calendar-picker-indicator]:opacity-0 
-                            [&::-webkit-calendar-picker-indicator]:absolute 
-                            [&::-webkit-calendar-picker-indicator]:inset-0 
-                            [&::-webkit-calendar-picker-indicator]:w-full 
-                            [&::-webkit-calendar-picker-indicator]:h-full 
-                            [&::-webkit-calendar-picker-indicator]:cursor-pointer`} 
-                        />
-                      </div>
-                    </div>
+
+                    {isFechaInvalida && (
+                      <p className="text-xs font-bold text-red-500 mt-1.5 ml-1">
+                        La fecha y hora de entrega ya pasaron. Elige una fecha y hora futura.
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex bg-gray-100 dark:bg-gray-800 lya:bg-lya-surface p-1 rounded-xl">
@@ -609,9 +665,9 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
                   'El Anticipo no puede ser mayor al Total'
                 ) : isMontoInvalido ? (
                   'Efectivo Recibido Insuficiente'
-                ) : isTimeInvalid || isFechaInvalida ? (
+                ) : isDateInvalid || isTimeInvalid || isFechaInvalida ? (
                   'Elige una fecha y hora futura'
-                ) : isTelefonoInvalido ? ( // 🔥 NUEVA ALERTA
+                ) : isTelefonoInvalido ? (
                   'El teléfono debe tener 10 dígitos'
                 ) : (
                   pedidoAEditar ? 'Guardar Cambios' : 'Confirmar y Agendar'

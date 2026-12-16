@@ -4,7 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Calendar as CalendarIcon, TrendingUp, TrendingDown, DollarSign, 
   PackageMinus, Wallet, PieChart as PieChartIcon, Filter, 
-  FileText, FileSpreadsheet, ChevronDown, Search, Loader2, Tag
+  FileText, FileSpreadsheet, ChevronDown, Search, Loader2, Tag,
+  AlertCircle, RefreshCw
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
@@ -33,56 +34,70 @@ const OPEX_TRANSLATIONS = {
   'NONE': 'Sin Categoría'
 };
 
-const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName, buttonClassName }) => {
+const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName = '', buttonClassName = '' }) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
 
-  const selected = options.find(o => o.value === value);
+  const selected = options.find((o) => o.value === value);
 
   return (
     <div className={`relative ${containerClassName}`} ref={dropdownRef}>
       <button 
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors md:hover:scale-[1.02] active:scale-95 ${buttonClassName}`}
+        onClick={() => setIsOpen((prev) => !prev)}
+        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors ${buttonClassName}`}
       >
-        <div className="flex items-center truncate">
+        <div className="flex items-center min-w-0 truncate">
           {Icon && <Icon size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-primary mr-2 shrink-0" />}
           <span className="truncate">{selected?.label}</span>
         </div>
-        <ChevronDown size={14} className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown
+          size={14}
+          className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-200 ${
+            isOpen ? 'rotate-180 text-orange-500 lya:text-lya-primary' : ''
+          }`}
+        />
       </button>
 
       <AnimatePresence>
         {isOpen && (
           <motion.div 
-            initial={{ opacity: 0, y: 5, scale: 0.95 }}
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 5, scale: 0.95 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.15, ease: "easeOut" }}
-            className="absolute z-[100] top-full mt-2 left-0 min-w-[200px] w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl shadow-lg shadow-black/5 dark:shadow-black/20 overflow-hidden py-1"
+            className="absolute z-[100] top-full mt-2 left-0 right-0 w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl shadow-gray-900/10 dark:shadow-black/30 overflow-hidden py-1.5"
           >
             {options.map((opt) => (
               <button
                 key={opt.value}
+                type="button"
                 onClick={() => {
                   onChange(opt.value);
                   setIsOpen(false);
                 }}
-                className={`w-full text-left px-4 py-2.5 text-sm font-bold transition-colors ${
+                className={`w-full text-left px-4 py-2.5 text-sm transition-colors outline-none ${
                   value === opt.value 
-                    ? 'bg-orange-50 dark:bg-gray-700 lya:bg-lya-primary/10 text-orange-600 dark:text-white lya:text-lya-primary' 
-                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text hover:bg-gray-50 dark:hover:bg-gray-700/50 lya:hover:bg-lya-bg/50'
+                    ? 'bg-orange-50 dark:bg-gray-700 lya:bg-lya-primary/15 text-orange-600 dark:text-white lya:text-lya-primary font-black' 
+                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text font-bold md:hover:bg-gray-50 dark:md:hover:bg-gray-700/50 lya:md:hover:bg-lya-bg/50'
                 }`}
               >
                 {opt.label}
@@ -150,7 +165,11 @@ const EmptyChartState = ({ message }) => (
 
 export const ReportsPage = () => {
   const { theme } = useTheme();
-  const { loading, dateRange, setDateRange, chartData, exportToExcel, exportToPDF, productFilter, setProductFilter } = useReportsController();
+  const {
+    loading, error, retry, dateRange, setDateRange, chartData,
+    exportToExcel, exportToPDF, isExportingPdf, isExportingExcel,
+    productFilter, setProductFilter
+  } = useReportsController();
   
   const [showFilters, setShowFilters] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -252,7 +271,7 @@ export const ReportsPage = () => {
   const currentViewProducts = activeTab === 'CAFETERIA' ? processedCafeteriaView : processedPasteleriaView;
   const currentChartProducts = [...currentViewProducts].reverse();
 
-  if (loading || !chartData?.kpis) {
+  if (loading && !chartData?.kpis) {
     return (
       <div className="h-full w-full flex-1 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg overflow-hidden">
         <motion.div
@@ -268,6 +287,30 @@ export const ReportsPage = () => {
         <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mt-2 flex items-center gap-2">
           <Loader2 size={16} className="animate-spin text-orange-500" /> Analizando datos financieros...
         </p>
+      </div>
+    );
+  }
+
+  if (!chartData?.kpis) {
+    return (
+      <div className="h-full w-full flex-1 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-6 text-center">
+        <div className="w-20 h-20 bg-red-50 dark:bg-red-900/20 text-red-500 rounded-[2rem] flex items-center justify-center mb-5 border border-red-100 dark:border-red-900/40">
+          <AlertCircle size={36} />
+        </div>
+        <h2 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text">
+          No se pudieron cargar los reportes
+        </h2>
+        <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mt-2 max-w-md">
+          {error || 'Verifica que el servidor backend esté corriendo correctamente.'}
+        </p>
+        <motion.button
+          whileTap={{ scale: 0.95 }}
+          onClick={retry}
+          className="mt-5 px-5 py-2.5 rounded-xl bg-orange-500 lya:bg-lya-primary text-white font-black text-sm flex items-center gap-2 shadow-md"
+        >
+          <RefreshCw size={16} />
+          <span>Reintentar</span>
+        </motion.button>
       </div>
     );
   }
@@ -323,21 +366,25 @@ export const ReportsPage = () => {
           <div className="flex gap-2 w-full sm:w-auto">
              <motion.button 
                 whileTap={{ scale: 0.95 }}
+                disabled={isExportingPdf}
                 onClick={exportToPDF}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 md:hover:scale-105 dark:hover:bg-red-900/40 border border-red-200 dark:border-red-800/40 px-4 py-2.5 rounded-xl transition-all text-sm font-bold shadow-sm"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 md:hover:scale-105 dark:hover:bg-red-900/40 border border-red-200 dark:border-red-800/40 px-4 py-2.5 rounded-xl transition-all text-sm font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
              >
-                <FileText size={18} /> <span className="hidden xl:inline">Exportar PDF</span>
+                {isExportingPdf ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
+                <span className="hidden xl:inline">{isExportingPdf ? 'Generando...' : 'Exportar PDF'}</span>
              </motion.button>
              <motion.button 
                 whileTap={{ scale: 0.95 }}
+                disabled={isExportingExcel}
                 onClick={exportToExcel}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 md:hover:scale-105 dark:hover:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-800/40 px-4 py-2.5 rounded-xl transition-all text-sm font-bold shadow-sm"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 md:hover:scale-105 dark:hover:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-800/40 px-4 py-2.5 rounded-xl transition-all text-sm font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
              >
-                <FileSpreadsheet size={18} /> <span className="hidden xl:inline">Exportar Excel</span>
+                {isExportingExcel ? <Loader2 size={18} className="animate-spin" /> : <FileSpreadsheet size={18} />}
+                <span className="hidden xl:inline">{isExportingExcel ? 'Generando...' : 'Exportar Excel'}</span>
              </motion.button>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl px-1 py-1 shadow-inner transition-colors w-full sm:w-auto">
+          <div className="flex flex-col sm:flex-row items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl p-1 shadow-inner transition-colors w-full sm:w-auto">
             <ThemedDropdown
               value={timeRange}
               onChange={handleRangeChange}
@@ -350,8 +397,8 @@ export const ReportsPage = () => {
                 { value: 'last_month', label: 'Mes Anterior' },
                 { value: 'custom', label: 'Personalizado...' }
               ]}
-              containerClassName="px-2 py-1.5 min-w-[170px]"
-              buttonClassName="justify-between"
+              containerClassName="w-full sm:w-[195px]"
+              buttonClassName="justify-between px-3 py-1.5 rounded-lg"
             />
             <AnimatePresence>
               {timeRange === 'custom' && (
@@ -691,7 +738,7 @@ export const ReportsPage = () => {
                   <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
                     <BarChart layout="vertical" data={currentChartProducts} margin={{ top: 10, right: 30, left: 20, bottom: 10 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} vertical={true}/>
-                      <XAxis type="number" stroke={textColor} fontSize={12} tickLine={false} axisLine={false} />
+                      <XAxis type="number" allowDecimals={false} stroke={textColor} fontSize={12} tickLine={false} axisLine={false} />
                       <YAxis 
                         dataKey="name" 
                         type="category" 
@@ -738,7 +785,7 @@ export const ReportsPage = () => {
                   <AnimatePresence initial={false}>
                     {currentViewProducts.map((prod, index) => (
                       <motion.tr 
-                        key={`${activeTab}-${prod.name}-${prod.departamento}`}
+                        key={`${activeTab}-${prod.id || prod.name}-${prod.departamento}-${index}`}
                         layout="position"
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}

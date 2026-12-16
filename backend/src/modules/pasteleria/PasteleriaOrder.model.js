@@ -75,6 +75,29 @@ const PasteleriaOrder = sequelize.define('PasteleriaOrder', {
   imagenesReferencia: {
     type: DataTypes.JSON,
     defaultValue: [],
+  },
+  // 🔥 NUEVO: Distingue encargos reales ('ENCARGO') de producción libre ('VITRINA')
+  // Usamos STRING (no ENUM) para evitar conflictos de alter en PostgreSQL
+  tipoPedido: {
+    type: DataTypes.STRING,
+    allowNull: false,
+    defaultValue: 'ENCARGO',
+  },
+  // 🔥 NUEVO: Agrupa pedidos generados en el mismo lote de vitrina (ej. LOTE-1734...)
+  loteId: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  // 🔥 NUEVO: Control visual para saber qué pedidos ya tienen etiqueta impresa
+  etiquetaImpresa: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
+  // 🔥 NUEVO: Persistir motivo de cancelación (usado en cancelarPedido y cierre de sobrantes)
+  motivoCancelacion: {
+    type: DataTypes.STRING,
+    allowNull: true,
   }
 }, {
   timestamps: true,

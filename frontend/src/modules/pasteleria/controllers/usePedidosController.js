@@ -1,14 +1,16 @@
 // src/modules/pasteleria/controllers/usePedidosController.js
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { socket } from '../../../api/socket';
 import { 
   fetchPedidosPasteleria, 
-  actualizarEstadoPedidoReal,
   crearPedidoReal,
   registrarAbonoReal,
   editarPedidoReal,
-  fetchPedidoByIdReal
+  fetchPedidoByIdReal,
+  entregarPedidoReal,
+  cobrarYEntregarPedidoReal,
+  cancelarPedidoReal
 } from '../models/pedidosModel';
 
 const toLightweightPedido = (pedido) => {
@@ -24,6 +26,7 @@ export const usePedidosController = () => {
   
   const [viewMode, setViewMode] = useState('grid'); 
   const [activeTab, setActiveTab] = useState('activos'); 
+  const [originFilter, setOriginFilter] = useState('ALL'); // 'ALL' | 'ENCARGO' | 'VITRINA'
   const [searchQuery, setSearchQuery] = useState('');
   
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -43,13 +46,19 @@ export const usePedidosController = () => {
 
   const [refundConfirmModal, setRefundConfirmModal] = useState({ isOpen: false, datosPedido: null, devolucion: 0 });
 
-  // 🔥 Ref para saber si el detalle de un pedido específico está abierto al recibir actualización
+  // Refs para acceso seguro dentro de listeners de socket y escáner
   const detalleOpenIdRef = useRef(null);
+  const pedidosRef = useRef([]);
+
   useEffect(() => {
     detalleOpenIdRef.current = detalleModal.isOpen ? detalleModal.pedido?.id || null : null;
   }, [detalleModal.isOpen, detalleModal.pedido?.id]);
 
-  const upsertPedidoInState = (incoming) => {
+  useEffect(() => {
+    pedidosRef.current = pedidos;
+  }, [pedidos]);
+
+  const upsertPedidoInState = useCallback((incoming) => {
     if (!incoming?.id) return;
     const ligero = toLightweightPedido(incoming);
 
@@ -62,18 +71,76 @@ export const usePedidosController = () => {
       }
       return [ligero, ...prev];
     });
-  };
+  }, []);
+
+  const loadPedidos = useCallback(async (isInitialLoad = true) => {
+    if (isInitialLoad) setLoading(true);
+    try {
+      const data = await fetchPedidosPasteleria();
+      if (Array.isArray(data)) {
+        setPedidos(data);
+      }
+    } finally {
+      if (isInitialLoad) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadPedidos(true);
-  }, []);
+  }, [loadPedidos]);
 
-  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Pedidos, Agenda y Modales Abiertos)
+  // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Individual + Lotes de Vitrina + Etiquetas)
   useEffect(() => {
     const handlePasteleriaUpdated = async (payload) => {
-      const incoming = payload?.pedido;
       const action = payload?.action;
 
+      // 1. Eventos en lote (Lotes de vitrina y marcado de etiquetas)
+      if (action === 'batch_created' && Array.isArray(payload?.pedidos)) {
+        setPedidos((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          payload.pedidos.forEach((p) => {
+            if (p?.id) map.set(p.id, toLightweightPedido(p));
+          });
+          return Array.from(map.values());
+        });
+        return;
+      }
+
+      if (action === 'batch_cancelled' && Array.isArray(payload?.ids)) {
+        const idSet = new Set(payload.ids);
+        const nowIso = new Date().toISOString();
+        setPedidos((prev) =>
+          prev.map((p) =>
+            idSet.has(p.id)
+              ? {
+                  ...p,
+                  estado: payload.estado || 'cancelado',
+                  motivoCancelacion: payload.motivoCancelacion || p.motivoCancelacion,
+                  updatedAt: nowIso,
+                }
+              : p
+          )
+        );
+        if (detalleOpenIdRef.current && idSet.has(detalleOpenIdRef.current)) {
+          setDetalleModal((prev) =>
+            prev.isOpen && idSet.has(prev.pedido?.id)
+              ? { ...prev, pedido: { ...prev.pedido, estado: 'cancelado' } }
+              : prev
+          );
+        }
+        return;
+      }
+
+      if (action === 'labels_printed' && Array.isArray(payload?.ids)) {
+        const idSet = new Set(payload.ids);
+        setPedidos((prev) =>
+          prev.map((p) => (idSet.has(p.id) ? { ...p, etiquetaImpresa: true } : p))
+        );
+        return;
+      }
+
+      // 2. Evento individual tradicional
+      const incoming = payload?.pedido;
       if (!incoming?.id) {
         loadPedidos(false);
         return;
@@ -82,7 +149,6 @@ export const usePedidosController = () => {
       const ligero = toLightweightPedido(incoming);
       upsertPedidoInState(ligero);
 
-      // Si el modal de detalles está abierto en este mismo pedido, lo actualizamos en vivo
       if (detalleOpenIdRef.current === ligero.id) {
         setDetalleModal((prev) =>
           prev.isOpen && prev.pedido?.id === ligero.id
@@ -90,7 +156,6 @@ export const usePedidosController = () => {
             : prev
         );
 
-        // Si hubo una edición completa, refrescamos también las imágenes de referencia
         if (action === 'updated') {
           const pedidoCompleto = await fetchPedidoByIdReal(ligero.id);
           if (pedidoCompleto && detalleOpenIdRef.current === ligero.id) {
@@ -103,7 +168,6 @@ export const usePedidosController = () => {
         }
       }
 
-      // Si el modal de abono está abierto en este pedido, sincronizamos saldo o cerramos si ya se canceló/entregó
       setAbonoModal((prev) => {
         if (!prev.isOpen || prev.pedido?.id !== ligero.id) return prev;
         if (ligero.estado === 'cancelado' || ligero.estado === 'entregado') {
@@ -112,14 +176,12 @@ export const usePedidosController = () => {
         return { ...prev, pedido: { ...prev.pedido, ...ligero } };
       });
 
-      // Si el modal de ticket está abierto en este pedido, lo actualizamos
       setTicketModal((prev) =>
         prev.isOpen && prev.pedido?.id === ligero.id
           ? { ...prev, pedido: { ...prev.pedido, ...ligero } }
           : prev
       );
 
-      // Si el modal de confirmación está abierto y otro dispositivo ya entregó/canceló el pedido, lo cerramos
       setConfirmModal((prev) => {
         if (!prev.isOpen || prev.pedido?.id !== ligero.id) return prev;
         if (ligero.estado === 'cancelado' || ligero.estado === 'entregado') {
@@ -140,26 +202,13 @@ export const usePedidosController = () => {
       socket.off('pasteleria:updated', handlePasteleriaUpdated);
       socket.off('connect', handleReconnect);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const loadPedidos = async (isInitialLoad = true) => {
-    if (isInitialLoad) setLoading(true);
-    try {
-      const data = await fetchPedidosPasteleria();
-      if (Array.isArray(data)) {
-        setPedidos(data);
-      }
-    } finally {
-      if (isInitialLoad) setLoading(false);
-    }
-  };
+  }, [loadPedidos, upsertPedidoInState]);
 
   const calcularFinanzas = (pedido) => {
-    if(!pedido) return { totalPagado: 0, deuda: 0, estaLiquidado: false, requiereLiquidacionUrgente: false };
-    const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
-    const deuda = parseFloat(pedido.costoTotal) - totalPagado;
-    const estaLiquidado = deuda <= 0;
+    if (!pedido) return { totalPagado: 0, deuda: 0, estaLiquidado: false, requiereLiquidacionUrgente: false };
+    const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + (parseFloat(abono.monto) || 0), 0) || 0;
+    const deuda = Math.max(0, Number(((parseFloat(pedido.costoTotal) || 0) - totalPagado).toFixed(2)));
+    const estaLiquidado = deuda <= 0.009;
     
     const fechaEntrega = new Date(pedido.fechaEntrega);
     const hoy = new Date();
@@ -172,7 +221,7 @@ export const usePedidosController = () => {
 
   const calcularConteos = () => {
     const ahora = new Date();
-    let activos = 0, atrasados = 0, entregadosHoy = 0, canceladosHoy = 0;
+    let activos = 0, atrasados = 0, entregadosHoy = 0, canceladosHoy = 0, vitrinaActivos = 0, encargosActivos = 0;
 
     pedidos.forEach(p => {
       const fechaEntrega = new Date(p.fechaEntrega);
@@ -180,26 +229,40 @@ export const usePedidosController = () => {
       const isCancelado = p.estado === 'cancelado';
       const isHoy = new Date(p.updatedAt).toDateString() === ahora.toDateString();
 
+      if (!isEntregado && !isCancelado) {
+        if (p.tipoPedido === 'VITRINA') vitrinaActivos++;
+        else encargosActivos++;
+      }
+
       if (!isEntregado && !isCancelado && fechaEntrega >= ahora) activos++;
       if (!isEntregado && !isCancelado && fechaEntrega < ahora) atrasados++;
       if (isEntregado && isHoy) entregadosHoy++;
       if (isCancelado && isHoy) canceladosHoy++;
     });
 
-    return { activos, atrasados, entregadosHoy, canceladosHoy };
+    return { activos, atrasados, entregadosHoy, canceladosHoy, vitrinaActivos, encargosActivos };
   };
 
   const obtenerPedidosFiltrados = () => {
     let filtrados = [...pedidos];
+
+    // Filtro por origen (solo aplica en tabs activos/atrasados o búsqueda)
+    if (originFilter === 'VITRINA' && activeTab !== 'entregadosHoy' && activeTab !== 'canceladosHoy') {
+      filtrados = filtrados.filter((p) => p.tipoPedido === 'VITRINA');
+    } else if (originFilter === 'ENCARGO' && activeTab !== 'entregadosHoy' && activeTab !== 'canceladosHoy') {
+      filtrados = filtrados.filter((p) => p.tipoPedido !== 'VITRINA');
+    }
 
     if (searchQuery.trim() !== '') {
       const q = searchQuery.toLowerCase();
       return filtrados.filter(p => 
         p.estado !== 'entregado' && 
         p.estado !== 'cancelado' && (
-          p.cliente.toLowerCase().includes(q) || 
-          p.id.toLowerCase().includes(q) ||
-          (p.descripcion && p.descripcion.toLowerCase().includes(q))
+          (p.cliente && p.cliente.toLowerCase().includes(q)) || 
+          (p.id && p.id.toLowerCase().includes(q)) ||
+          (p.descripcion && p.descripcion.toLowerCase().includes(q)) ||
+          (Array.isArray(p.categoria) && p.categoria.join(' ').toLowerCase().includes(q)) ||
+          (Array.isArray(p.saborPan) && p.saborPan.join(' ').toLowerCase().includes(q))
         )
       ).sort((a, b) => new Date(a.fechaEntrega) - new Date(b.fechaEntrega));
     }
@@ -227,7 +290,6 @@ export const usePedidosController = () => {
       return true;
     });
 
-    // 🔥 En Papelera Hoy y Entregados Hoy ordenamos del más reciente al más antiguo
     if (activeTab === 'canceladosHoy' || activeTab === 'entregadosHoy') {
       return filtrados.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
     }
@@ -242,49 +304,130 @@ export const usePedidosController = () => {
     const { tipo, pedido } = confirmModal;
     if (!pedido) return;
 
-    let nuevoEstado = '';
-    if (tipo === 'entregar') nuevoEstado = 'entregado';
-    if (tipo === 'cancelar') nuevoEstado = 'cancelado';
-
     setIsSubmitting(true);
     try {
-      let pedidoActualizado;
-      
-      if (tipo === 'cancelar' && motivoPersonalizado) {
-        await editarPedidoReal(pedido.id, {
-          ...pedido,
-          motivoCancelacion: motivoPersonalizado
-        });
-        pedidoActualizado = await actualizarEstadoPedidoReal(pedido.id, 'cancelado');
-        if (pedidoActualizado) {
-          pedidoActualizado = { ...pedidoActualizado, motivoCancelacion: motivoPersonalizado };
-        }
-      } else {
-        pedidoActualizado = await actualizarEstadoPedidoReal(pedido.id, nuevoEstado);
+      let response;
+      if (tipo === 'entregar') {
+        response = await entregarPedidoReal(pedido.id);
+      } else if (tipo === 'cancelar') {
+        response = await cancelarPedidoReal(pedido.id, motivoPersonalizado || 'Cancelado desde POS');
       }
-      
+
+      const pedidoActualizado = response?.data || response;
       if (pedidoActualizado?.id) {
         upsertPedidoInState(pedidoActualizado);
       }
+
       cerrarConfirmacion();
 
-      if (tipo === 'entregar') toast.success('Pedido entregado con éxito');
-      if (tipo === 'cancelar') toast.success('Pedido cancelado');
+      if (detalleOpenIdRef.current === pedido.id) {
+        cerrarDetalles();
+      }
+
+      if (tipo === 'entregar') {
+        setSuccessScreen({
+          isOpen: true,
+          title: '¡Pedido Entregado!',
+          subtitle: `${pedido.cliente} (${pedido.id}) marcado como entregado.`,
+        });
+        setTimeout(() => setSuccessScreen({ isOpen: false, title: '', subtitle: '' }), 2200);
+      }
+      if (tipo === 'cancelar') toast.success('Pedido cancelado correctamente');
     } catch (error) {
-      toast.error('Hubo un error al conectar con el servidor');
+      toast.error(error?.response?.data?.message || 'Hubo un error al conectar con el servidor');
       cerrarConfirmacion();
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const abrirDetalles = async (pedidoLigero) => {
+  // 🔥 NUEVO: Liquidar restante y entregar en una sola transacción (ideal para escáner y vitrina)
+  const cobrarYEntregarPedido = async (pedidoId, { metodo = 'efectivo', cliente, telefono } = {}) => {
+    if (!pedidoId) return false;
+    setIsSubmitting(true);
+    try {
+      const payload = { metodo };
+      if (cliente && String(cliente).trim()) payload.cliente = String(cliente).trim();
+      if (telefono !== undefined) payload.telefono = String(telefono).trim();
+
+      const res = await cobrarYEntregarPedidoReal(pedidoId, payload);
+      const pedidoActualizado = res?.data || res;
+
+      if (pedidoActualizado?.id) {
+        upsertPedidoInState(pedidoActualizado);
+      }
+
+      cerrarDetalles();
+
+      const cobrado = Number(res?.montoCobrado) || 0;
+      setSuccessScreen({
+        isOpen: true,
+        title: cobrado > 0 ? '¡Cobrado y Entregado!' : '¡Pedido Entregado!',
+        subtitle:
+          cobrado > 0
+            ? `Se liquidó $${cobrado.toFixed(2)} (${metodo}) y el pedido fue entregado.`
+            : 'El pedido quedó marcado como entregado.',
+      });
+      setTimeout(() => setSuccessScreen({ isOpen: false, title: '', subtitle: '' }), 2500);
+      return true;
+    } catch (error) {
+      console.error('Error en cobrarYEntregarPedido:', error);
+      toast.error(error?.response?.data?.message || 'No se pudo cobrar y entregar el pedido');
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const abrirDetalles = useCallback(async (pedidoLigero) => {
+    if (!pedidoLigero?.id) return;
     setDetalleModal({ isOpen: true, pedido: pedidoLigero }); 
     const pedidoCompleto = await fetchPedidoByIdReal(pedidoLigero.id);
     if (pedidoCompleto) {
-      setDetalleModal(prev => (prev.isOpen && prev.pedido?.id === pedidoLigero.id ? { isOpen: true, pedido: pedidoCompleto } : prev));
+      setDetalleModal(prev =>
+        prev.isOpen && prev.pedido?.id === pedidoLigero.id
+          ? { isOpen: true, pedido: pedidoCompleto }
+          : prev
+      );
     }
-  };
+  }, []);
+
+  // 🔥 NUEVO: Escáner de código de barras -> abre el pedido directo en DetallePedidoModal
+  const abrirPedidoPorCodigo = useCallback(async (rawCode) => {
+    const clean = String(rawCode || '').trim().toUpperCase().replace(/'/g, '-');
+    if (!clean) return false;
+
+    const matchLocal = pedidosRef.current.find((p) => {
+      const pid = String(p.id || '').toUpperCase();
+      return pid === clean || pid === `PED-${clean}`;
+    });
+
+    if (matchLocal) {
+      await abrirDetalles(matchLocal);
+      if (matchLocal.estado === 'entregado') {
+        toast('Este pedido ya fue entregado', { icon: '✅' });
+      } else if (matchLocal.estado === 'cancelado') {
+        toast('Este pedido está cancelado', { icon: '⚠️' });
+      }
+      return true;
+    }
+
+    // Respaldo: buscar directo en BD (ej. creado hace segundos en otro dispositivo)
+    const remoto = await fetchPedidoByIdReal(clean);
+    if (remoto?.id) {
+      upsertPedidoInState(remoto);
+      setDetalleModal({ isOpen: true, pedido: remoto });
+      if (remoto.estado === 'entregado') {
+        toast('Este pedido ya fue entregado', { icon: '✅' });
+      } else if (remoto.estado === 'cancelado') {
+        toast('Este pedido está cancelado', { icon: '⚠️' });
+      }
+      return true;
+    }
+
+    toast.error(`No se encontró ningún pedido con código "${clean}"`);
+    return false;
+  }, [abrirDetalles, upsertPedidoInState]);
 
   const cerrarDetalles = () => setDetalleModal({ isOpen: false, pedido: null });
 
@@ -323,7 +466,6 @@ export const usePedidosController = () => {
         pedidoAEnviar.estado = 'pendiente';
       }
 
-      // 🛡️ PILAR 3: INTERCEPCIÓN DE SALDO A FAVOR
       if (pedidoAEditar && !skipRefundCheck) {
         const totalPagado = pedidoAEditar.abonos?.reduce((sum, ab) => sum + parseFloat(ab.monto), 0) || 0;
         if (pedidoAEnviar.costoTotal < totalPagado) {
@@ -401,8 +543,12 @@ export const usePedidosController = () => {
       upsertPedidoInState(pedidoActualizado);
       setAbonoModal({ isOpen: false, pedido: null });
       
+      // 🔥 Si el detalle está abierto en este pedido, lo actualizamos en vivo (para poder entregar de inmediato)
       if (detalleModal.isOpen && detalleModal.pedido?.id === pedidoId) {
-        cerrarDetalles();
+        setDetalleModal((prev) => ({
+          ...prev,
+          pedido: { ...prev.pedido, ...toLightweightPedido(pedidoActualizado) },
+        }));
       }
 
       const finanzasActualizadas = calcularFinanzas(pedidoActualizado);
@@ -411,7 +557,7 @@ export const usePedidosController = () => {
          setSuccessScreen({ 
             isOpen: true, 
             title: '¡Pedido Liquidado!', 
-            subtitle: 'El abono cubre el total de la deuda. El cliente ya no debe nada.' 
+            subtitle: 'El abono cubre el total de la deuda. Ya puedes entregarlo.' 
          });
       } else {
          setSuccessScreen({ 
@@ -440,16 +586,20 @@ export const usePedidosController = () => {
 
   return {
     pedidos, pedidosFiltrados: obtenerPedidosFiltrados(), conteos: calcularConteos(), loading, 
-    viewMode, setViewMode, activeTab, setActiveTab, searchQuery, setSearchQuery,
+    loadPedidos,
+    viewMode, setViewMode, activeTab, setActiveTab,
+    originFilter, setOriginFilter,
+    searchQuery, setSearchQuery,
     isModalOpen, abrirModalNuevoPedido, cerrarModalNuevoPedido, fechaPredefinida,
     abonoModal, setAbonoModal, abonoForm, setAbonoForm, abrirModalAbono, 
     ticketModal, abrirTicket, cerrarTicket,
     confirmModal, pedirConfirmacion, cerrarConfirmacion, ejecutarAccionConfirmada,
-    detalleModal, abrirDetalles, cerrarDetalles,  
+    detalleModal, abrirDetalles, cerrarDetalles, abrirPedidoPorCodigo,
     pedidoAEditar, iniciarEdicion,                
     calcularFinanzas, 
     guardarPedido,  
     registrarAbono,
+    cobrarYEntregarPedido,
     successScreen, 
     isSubmitting,
     refundConfirmModal, 

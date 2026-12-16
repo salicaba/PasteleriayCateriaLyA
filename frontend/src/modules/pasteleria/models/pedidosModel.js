@@ -54,13 +54,80 @@ export const editarPedidoReal = async (id, pedidoData) => {
   }
 };
 
-// 🔥 NUEVA FUNCIÓN: Trae el pedido completo (CON imagen)
+// 🔥 Trae el pedido completo (CON imagen) y soporta búsqueda por código escaneado
 export const fetchPedidoByIdReal = async (id) => {
   try {
-    const response = await client.get(`${API_URL}/${id}`);
+    const cleanId = encodeURIComponent(String(id || '').trim().toUpperCase());
+    const response = await client.get(`${API_URL}/${cleanId}`);
     return response.data.data;
   } catch (error) {
     console.error("Error al obtener los detalles del pedido:", error);
     return null;
+  }
+};
+
+// 🔥 NUEVO: Crear lote de pedidos adelantados (Vitrina)
+export const crearLoteVitrinaReal = async (loteData) => {
+  try {
+    const response = await client.post(`${API_URL}/vitrina-lote`, loteData);
+    return response.data;
+  } catch (error) {
+    console.error("Error al crear el lote de vitrina:", error);
+    throw error;
+  }
+};
+
+// 🔥 NUEVO: Cancelación en bloque de sobrantes de vitrina sin abono
+export const cancelarSobrantesVitrinaReal = async (payload) => {
+  try {
+    const response = await client.put(`${API_URL}/vitrina-cancelar-sobrantes`, payload);
+    return response.data;
+  } catch (error) {
+    console.error("Error al cancelar sobrantes de vitrina:", error);
+    throw error;
+  }
+};
+
+// 🔥 NUEVO: Marcar etiquetas como impresas
+export const marcarEtiquetasImpresasReal = async (ids) => {
+  try {
+    const response = await client.put(`${API_URL}/etiquetas-impresas`, { ids });
+    return response.data;
+  } catch (error) {
+    console.error("Error al marcar etiquetas impresas:", error);
+    throw error;
+  }
+};
+
+// 🔥 NUEVO: Entregar pedido directamente
+export const entregarPedidoReal = async (id) => {
+  try {
+    const response = await client.put(`${API_URL}/${id}/entregar`);
+    return response.data;
+  } catch (error) {
+    console.error("Error al entregar pedido:", error);
+    throw error;
+  }
+};
+
+// 🔥 NUEVO: Liquidar restante y entregar en una sola transacción
+export const cobrarYEntregarPedidoReal = async (id, payload = {}) => {
+  try {
+    const response = await client.put(`${API_URL}/${id}/cobrar-entregar`, payload);
+    return response.data;
+  } catch (error) {
+    console.error("Error al cobrar y entregar pedido:", error);
+    throw error;
+  }
+};
+
+// 🔥 NUEVO: Cancelar pedido individual con motivo
+export const cancelarPedidoReal = async (id, motivoCancelacion = '') => {
+  try {
+    const response = await client.put(`${API_URL}/${id}/cancelar`, { motivoCancelacion });
+    return response.data;
+  } catch (error) {
+    console.error("Error al cancelar pedido:", error);
+    throw error;
   }
 };

@@ -5,12 +5,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   QrCode, Trash2, Smartphone, 
   Link as LinkIcon, LayoutGrid, ShoppingBag, Plus, X, Loader2, ScanLine,
-  AlertCircle, Power, PowerOff, CheckSquare, Square, Download, Eye, Copy, Check, Info
+  AlertCircle, Power, PowerOff, Download, Eye, Copy, Check, Info
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useQrController } from '../controllers/useQrController';
 import { ToastNotification } from './components/ToastNotification';
-import html2pdf from 'html2pdf.js';
+import { QrLabelsModal } from './QrLabelsModal';
 
 import client from '../../../api/client';
 import { socket } from '../../../api/socket';
@@ -26,10 +26,7 @@ export const QrControlPage = () => {
   const [previewMesa, setPreviewMesa] = useState(null);
   const [mesaToDelete, setMesaToDelete] = useState(null); 
   const [showToggleModal, setShowToggleModal] = useState(false); 
-  
   const [showPrintModal, setShowPrintModal] = useState(false);
-  const [selectedToPrint, setSelectedToPrint] = useState([]);
-  const [isPrinting, setIsPrinting] = useState(false);
 
   const [localToast, setLocalToast] = useState({ message: '', type: '' });
   const [disabledQrs, setDisabledQrs] = useState([]);
@@ -73,7 +70,7 @@ export const QrControlPage = () => {
     return () => socket.off('config:update', handleConfigUpdate);
   }, []);
 
-  // 🔥 Mantiene sincronizados los modales/selección si otro equipo agrega, elimina o renumera una mesa
+  // 🔥 Mantiene sincronizados los modales si otro equipo agrega, elimina o renumera una mesa
   useEffect(() => {
     setPreviewMesa((prev) => {
       if (!prev || prev.isLlevar || prev.isMenu) return prev;
@@ -83,13 +80,6 @@ export const QrControlPage = () => {
     setMesaToDelete((prev) => {
       if (!prev) return prev;
       return mesas.find((m) => m.id === prev.id) || null;
-    });
-
-    setSelectedToPrint((prev) => {
-      if (prev.length === 0) return prev;
-      const validIds = new Set(['menu', 'llevar', ...mesas.map((m) => m.id)]);
-      const next = prev.filter((id) => validIds.has(id));
-      return next.length === prev.length ? prev : next;
     });
   }, [mesas]);
 
@@ -140,55 +130,6 @@ export const QrControlPage = () => {
     }
   };
 
-  const handleOpenPrintModal = () => {
-    setSelectedToPrint(['menu', 'llevar', ...mesas.map(m => m.id)]);
-    setShowPrintModal(true);
-  };
-
-  const togglePrintSelection = (id) => {
-    if (selectedToPrint.includes(id)) {
-      setSelectedToPrint(prev => prev.filter(item => item !== id));
-    } else {
-      setSelectedToPrint(prev => [...prev, id]);
-    }
-  };
-
-  const toggleAllPrintSelection = () => {
-    if (selectedToPrint.length === mesas.length + 2) {
-      setSelectedToPrint([]); 
-    } else {
-      setSelectedToPrint(['menu', 'llevar', ...mesas.map(m => m.id)]); 
-    }
-  };
-
-  const executeDownloadPDF = async () => {
-    if (isPrinting || selectedToPrint.length === 0) return;
-    setIsPrinting(true);
-    
-    try {
-      await new Promise(resolve => setTimeout(resolve, 300));
-
-      const element = document.getElementById('pdf-qr-container');
-      const opt = {
-        margin:       10,
-        filename:     'Control_QRs_Lya.pdf',
-        image:        { type: 'jpeg', quality: 0.98 },
-        html2canvas:  { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak:    { mode: ['css', 'legacy'] }
-      };
-
-      await html2pdf().set(opt).from(element).save();
-      
-      setShowPrintModal(false);
-      showLocalToast('PDF generado y descargado exitosamente', 'success');
-    } catch (error) {
-      showLocalToast('Error al generar el PDF', 'error');
-    } finally {
-      setIsPrinting(false);
-    }
-  };
-
   const activeMessage = localToast.message || (toast?.show ? toast.message : '');
   const activeType = localToast.message ? localToast.type : (toast?.show ? toast.type : '');
 
@@ -221,78 +162,6 @@ export const QrControlPage = () => {
     >
       <ToastNotification message={activeMessage} type={activeType} />
 
-      <div style={{ height: 0, overflow: 'hidden' }}>
-        <div id="pdf-qr-container" style={{ width: '700px', backgroundColor: '#ffffff', boxSizing: 'border-box', margin: '0 auto' }}>
-          {(() => {
-            const itemsToPrint = [];
-            if (selectedToPrint.includes('menu')) {
-              itemsToPrint.push({ type: 'menu', id: 'menu' });
-            }
-            if (selectedToPrint.includes('llevar')) {
-              itemsToPrint.push({ type: 'llevar', id: 'llevar' });
-            }
-            mesas.filter(m => selectedToPrint.includes(m.id)).forEach(mesa => {
-              itemsToPrint.push({ type: 'mesa', data: mesa, id: mesa.id });
-            });
-
-            const pages = [];
-            for (let i = 0; i < itemsToPrint.length; i += 4) {
-              pages.push(itemsToPrint.slice(i, i + 4));
-            }
-
-            return pages.map((pageItems, pageIndex) => (
-              <React.Fragment key={`page-${pageIndex}`}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '30px', justifyContent: 'flex-start', padding: '30px', backgroundColor: '#ffffff' }}>
-                  
-                  {pageItems.map((item) => {
-                    if (item.type === 'menu') {
-                      return (
-                        <div key="menu" style={{ width: 'calc(50% - 15px)', border: '2px dashed #9ca3af', padding: '30px', borderRadius: '20px', textAlign: 'center', backgroundColor: '#ffffff', boxSizing: 'border-box' }}>
-                          <h2 style={{ fontSize: '28px', fontWeight: '900', margin: '0 0 5px 0', color: '#000', fontFamily: 'sans-serif' }}>Menú</h2>
-                          <p style={{ fontSize: '14px', fontWeight: 'bold', color: '#4b5563', fontStyle: 'italic', margin: '0 0 20px 0' }}>"Escanea para ver nuestro menú"</p>
-                          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
-                              <QRCodeSVG value={`${baseUrl}/menu`} size={160} level="Q" bgColor="#ffffff" fgColor="#000000" />
-                          </div>
-                          <p style={{ fontSize: '12px', fontWeight: '900', letterSpacing: '1px', margin: 0, color: '#000' }}>{displayBaseUrl}/menu</p>
-                        </div>
-                      );
-                    } else if (item.type === 'llevar') {
-                      return (
-                        <div key="llevar" style={{ width: 'calc(50% - 15px)', border: '2px dashed #9ca3af', padding: '30px', borderRadius: '20px', textAlign: 'center', backgroundColor: '#ffffff', boxSizing: 'border-box' }}>
-                          <h2 style={{ fontSize: '28px', fontWeight: '900', margin: '0 0 5px 0', color: '#000', fontFamily: 'sans-serif' }}>Mostrador</h2>
-                          <p style={{ fontSize: '14px', fontWeight: 'bold', color: '#4b5563', fontStyle: 'italic', margin: '0 0 20px 0' }}>"Ordena sin filas"</p>
-                          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
-                              <QRCodeSVG value={`${baseUrl}/llevar?qr=true`} size={160} level="Q" bgColor="#ffffff" fgColor="#000000" />
-                          </div>
-                          <p style={{ fontSize: '12px', fontWeight: '900', letterSpacing: '1px', margin: 0, color: '#000' }}>{displayBaseUrl}/llevar</p>
-                        </div>
-                      );
-                    } else {
-                      const mesa = item.data;
-                      return (
-                        <div key={mesa.id} style={{ width: 'calc(50% - 15px)', border: '2px dashed #9ca3af', padding: '30px', borderRadius: '20px', textAlign: 'center', backgroundColor: '#ffffff', boxSizing: 'border-box' }}>
-                          <h2 style={{ fontSize: '28px', fontWeight: '900', margin: '0 0 5px 0', color: '#000', fontFamily: 'sans-serif' }}>Mesa {mesa.number}</h2>
-                          <p style={{ fontSize: '14px', fontWeight: 'bold', color: '#4b5563', fontStyle: 'italic', margin: '0 0 20px 0' }}>"Escanea para ordenar"</p>
-                          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
-                              <QRCodeSVG value={`${baseUrl}/m/${mesa.number}?qr=true`} size={160} level="Q" bgColor="#ffffff" fgColor="#000000" />
-                          </div>
-                          <p style={{ fontSize: '12px', fontWeight: '900', letterSpacing: '1px', margin: 0, color: '#000' }}>{displayBaseUrl}/m/{mesa.number}</p>
-                        </div>
-                      );
-                    }
-                  })}
-
-                </div>
-                
-                {pageIndex < pages.length - 1 && (
-                  <div className="html2pdf__page-break"></div>
-                )}
-              </React.Fragment>
-            ));
-          })()}
-        </div>
-      </div>
-
       <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-3xl shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-10 relative transition-colors">
         <div className="flex items-center space-x-4">
           <div className="bg-orange-500 dark:bg-orange-600 lya:bg-lya-primary text-white lya:text-lya-surface p-3 rounded-2xl shadow-md shadow-orange-500/20 dark:shadow-orange-900/30 lya:shadow-lya-primary/20">
@@ -311,11 +180,11 @@ export const QrControlPage = () => {
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto mt-2 xl:mt-0">
           <motion.button 
             whileTap={{ scale: 0.95 }}
-            onClick={handleOpenPrintModal}
+            onClick={() => setShowPrintModal(true)}
             className="flex flex-1 md:flex-none justify-center items-center gap-2 px-5 py-3.5 rounded-[2rem] font-bold transition-all shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 md:hover:shadow-md bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-800 dark:text-white lya:text-lya-text select-none touch-manipulation outline-none"
           >
             <Download size={18} className="text-gray-600 dark:text-gray-300 lya:text-lya-text pointer-events-none" />
-            <span className="tracking-wide text-sm pointer-events-none whitespace-nowrap">Guardar PDF</span>
+            <span className="tracking-wide text-sm pointer-events-none whitespace-nowrap">Etiquetas QR</span>
           </motion.button>
 
           <motion.button 
@@ -712,132 +581,18 @@ export const QrControlPage = () => {
         </AnimatePresence>
       </div>
 
-      {/* MODAL DE DESCARGA PDF NEO-BENTO */}
+      {/* 🔥 MODAL DE ETIQUETAS QR EN HOJA CARTA (MISMO ESTILO QUE CAFETERÍA Y PASTELERÍA) */}
       {createPortal(
         <AnimatePresence>
           {showPrintModal && (
-            <motion.div 
-              key="modal-pdf" 
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-            >
-              <div 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!isPrinting) setShowPrintModal(false);
-                }}
-                className="absolute inset-0 bg-gray-900/40 dark:bg-black/60 lya:bg-lya-dark/50 backdrop-blur-sm transition-colors"
-              />
-              <motion.div 
-                initial={{ scale: 0.95, opacity: 0, y: 20 }} 
-                animate={{ scale: 1, opacity: 1, y: 0 }} 
-                exit={{ scale: 0.95, opacity: 0, y: 20 }}
-                transition={{ duration: 0.2, ease: "easeOut" }}
-                onClick={(e) => e.stopPropagation()} 
-                className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 md:p-8 rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-[420px] flex flex-col border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 transition-colors max-h-[90vh] transform-gpu antialiased"
-              >
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-3">
-                    <div className="bg-orange-100 dark:bg-orange-900/40 lya:bg-lya-primary/10 p-3 rounded-xl shadow-sm text-orange-600 dark:text-orange-400 lya:text-lya-primary">
-                      <Download size={24} />
-                    </div>
-                    <h3 className="text-xl md:text-2xl font-black text-gray-900 dark:text-white lya:text-lya-text tracking-tight truncate">
-                      Descargar QRs
-                    </h3>
-                  </div>
-                  <motion.button 
-                    whileTap={{ scale: 0.9 }}
-                    onClick={(e) => { e.stopPropagation(); setShowPrintModal(false); }}
-                    disabled={isPrinting}
-                    className="p-2 text-gray-400 md:hover:text-gray-800 dark:md:hover:text-white bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg rounded-full transition-all disabled:opacity-50"
-                  >
-                    <X size={20} />
-                  </motion.button>
-                </div>
-
-                <div className="flex justify-between items-center mb-4 px-2">
-                  <span className="text-sm font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60">
-                    {selectedToPrint.length} seleccionado(s)
-                  </span>
-                  <button 
-                    onClick={toggleAllPrintSelection}
-                    className="text-sm font-black text-orange-500 md:hover:text-orange-600 lya:text-lya-primary transition-colors outline-none"
-                  >
-                    {selectedToPrint.length === mesas.length + 2 ? 'Deseleccionar todos' : 'Seleccionar todos'}
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-3 mb-6 min-h-[200px]">
-                  <motion.div 
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => togglePrintSelection('menu')}
-                    className={`flex items-center justify-between p-4 rounded-2xl border-2 cursor-pointer transition-all ${
-                      selectedToPrint.includes('menu')
-                        ? 'border-orange-500 bg-orange-50/50 dark:border-orange-500/50 dark:bg-orange-900/10 lya:border-lya-primary/50 lya:bg-lya-primary/5'
-                        : 'border-gray-100 dark:border-gray-800 lya:border-lya-border/30 bg-white dark:bg-gray-800/50 lya:bg-lya-bg'
-                    }`}
-                  >
-                    <span className="font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text">Menú Solo Vista (Catálogo)</span>
-                    {selectedToPrint.includes('menu') 
-                      ? <CheckSquare className="text-orange-500 lya:text-lya-primary" /> 
-                      : <Square className="text-gray-300 dark:text-gray-600 lya:text-lya-border" />}
-                  </motion.div>
-
-                  <motion.div 
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => togglePrintSelection('llevar')}
-                    className={`flex items-center justify-between p-4 rounded-2xl border-2 cursor-pointer transition-all ${
-                      selectedToPrint.includes('llevar')
-                        ? 'border-orange-500 bg-orange-50/50 dark:border-orange-500/50 dark:bg-orange-900/10 lya:border-lya-primary/50 lya:bg-lya-primary/5'
-                        : 'border-gray-100 dark:border-gray-800 lya:border-lya-border/30 bg-white dark:bg-gray-800/50 lya:bg-lya-bg'
-                    }`}
-                  >
-                    <span className="font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text">Mostrador (Para Llevar)</span>
-                    {selectedToPrint.includes('llevar') 
-                      ? <CheckSquare className="text-orange-500 lya:text-lya-primary" /> 
-                      : <Square className="text-gray-300 dark:text-gray-600 lya:text-lya-border" />}
-                  </motion.div>
-
-                  {mesas.map(mesa => (
-                    <motion.div 
-                      key={mesa.id}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => togglePrintSelection(mesa.id)}
-                      className={`flex items-center justify-between p-4 rounded-2xl border-2 cursor-pointer transition-all ${
-                        selectedToPrint.includes(mesa.id)
-                          ? 'border-orange-500 bg-orange-50/50 dark:border-orange-500/50 dark:bg-orange-900/10 lya:border-lya-primary/50 lya:bg-lya-primary/5'
-                          : 'border-gray-100 dark:border-gray-800 lya:border-lya-border/30 bg-white dark:bg-gray-800/50 lya:bg-lya-bg'
-                      }`}
-                    >
-                      <span className="font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text">Mesa {mesa.number}</span>
-                      {selectedToPrint.includes(mesa.id) 
-                        ? <CheckSquare className="text-orange-500 lya:text-lya-primary" /> 
-                        : <Square className="text-gray-300 dark:text-gray-600 lya:text-lya-border" />}
-                    </motion.div>
-                  ))}
-                </div>
-                
-                <motion.button 
-                  whileTap={!isPrinting && selectedToPrint.length > 0 ? { scale: 0.95 } : {}}
-                  onClick={executeDownloadPDF} 
-                  disabled={isPrinting || selectedToPrint.length === 0}
-                  className="w-full py-4 rounded-2xl font-bold transition-all flex items-center justify-center gap-2 text-white shadow-lg bg-orange-500 md:hover:bg-orange-600 shadow-orange-500/30 lya:bg-lya-primary lya:hover:bg-lya-primary/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none outline-none select-none"
-                >
-                  {isPrinting ? (
-                    <>
-                      <Loader2 size={18} className="animate-spin pointer-events-none" />
-                      <span className="pointer-events-none">Preparando PDF...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Download size={18} className="pointer-events-none" />
-                      <span className="pointer-events-none">Generar PDF ({selectedToPrint.length})</span>
-                    </>
-                  )}
-                </motion.button>
-              </motion.div>
-            </motion.div>
+            <QrLabelsModal
+              isOpen={showPrintModal}
+              onClose={() => setShowPrintModal(false)}
+              mesas={mesas}
+              baseUrl={baseUrl}
+              displayBaseUrl={displayBaseUrl}
+              showToast={showLocalToast}
+            />
           )}
         </AnimatePresence>,
         document.body

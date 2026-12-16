@@ -27,6 +27,17 @@ const emitPasteleriaUpdate = (action, pedidoInstance) => {
   }
 };
 
+// 🔥 HELPER TIEMPO REAL EN LOTE: Evita saturar sockets cuando se crean/cancelan varias etiquetas
+const emitPasteleriaBatchUpdate = (action, payload) => {
+  try {
+    const io = getIO();
+    if (!io) return;
+    io.emit('pasteleria:updated', { action, ...payload });
+  } catch (err) {
+    console.warn('⚠️ Socket.io no está listo para emitir batch de pastelería:', err.message);
+  }
+};
+
 // ==========================================
 // 🎂 OBTENCIÓN DE PEDIDOS
 // ==========================================
@@ -46,8 +57,13 @@ export const getPedidos = async (req, res) => {
 
 export const getPedidoById = async (req, res) => {
   try {
-    const { id } = req.params;
-    const pedido = await PasteleriaOrder.findByPk(id);
+    const rawId = String(req.params.id || '').trim().toUpperCase();
+    let pedido = await PasteleriaOrder.findByPk(rawId);
+
+    // 🔥 Tolerancia para escáner o tecleo manual sin el prefijo "PED-"
+    if (!pedido && rawId && !rawId.startsWith('PED-')) {
+      pedido = await PasteleriaOrder.findByPk(`PED-${rawId}`);
+    }
     
     if (!pedido) {
       return res.status(404).json({ message: "Pedido no encontrado" });
@@ -174,6 +190,7 @@ export const createPedido = async (req, res) => {
     const nuevoPedido = await PasteleriaOrder.create({
       id: newId,
       ...pedidoData,
+      tipoPedido: pedidoData.tipoPedido === 'VITRINA' ? 'VITRINA' : 'ENCARGO',
       imagenesReferencia: imagenesFinales,
       abonos: abonosParaGuardar 
     });
@@ -184,6 +201,257 @@ export const createPedido = async (req, res) => {
   } catch (error) {
     console.error("🔥 Error crítico al crear pedido:", error);
     res.status(500).json({ message: "Error al crear el pedido", details: error.message });
+  }
+};
+
+// ==========================================
+// 🏷️ LOTES DE VITRINA (PEDIDOS ADELANTADOS) Y ETIQUETAS
+// ==========================================
+
+export const createLoteVitrina = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const {
+      cantidad,
+      prefijoNombre,
+      categoria,
+      porciones,
+      saborPan,
+      costoTotal,
+      fechaEntrega,
+      descripcion,
+      marcarImpresas = false,
+    } = req.body;
+
+    const cantInt = parseInt(cantidad, 10);
+    if (isNaN(cantInt) || cantInt < 1 || cantInt > 100) {
+      await t.rollback();
+      return res.status(400).json({ message: 'La cantidad debe estar entre 1 y 100 piezas.' });
+    }
+
+    const precioNum = parseFloat(costoTotal);
+    if (isNaN(precioNum) || precioNum < 0) {
+      await t.rollback();
+      return res.status(400).json({ message: 'El precio unitario no es válido.' });
+    }
+
+    const fechaBase = fechaEntrega ? new Date(fechaEntrega) : new Date();
+    if (isNaN(fechaBase.getTime())) {
+      await t.rollback();
+      return res.status(400).json({ message: 'La fecha de entrega no es válida.' });
+    }
+
+    const categoriasArr = Array.isArray(categoria)
+      ? categoria.filter(Boolean)
+      : categoria
+        ? [String(categoria)]
+        : ['Rosca'];
+
+    const porcionesArr = Array.isArray(porciones)
+      ? porciones.filter(Boolean)
+      : porciones
+        ? [String(porciones)]
+        : [];
+
+    const saboresArr = Array.isArray(saborPan)
+      ? saborPan.filter(Boolean)
+      : saborPan
+        ? [String(saborPan)]
+        : [];
+
+    // Prefijo limpio: ej. "Vitrina · Rosca"
+    const catPrincipal = categoriasArr[0] || 'Vitrina';
+    const prefijoLimpio = (prefijoNombre && String(prefijoNombre).trim())
+      ? String(prefijoNombre).trim()
+      : `Vitrina · ${catPrincipal}`;
+
+    // Buscamos el consecutivo más alto del mismo día para no repetir #01, #02...
+    const inicioDia = new Date(fechaBase);
+    inicioDia.setHours(0, 0, 0, 0);
+    const finDia = new Date(fechaBase);
+    finDia.setHours(23, 59, 59, 999);
+
+    const existentesHoy = await PasteleriaOrder.findAll({
+      where: {
+        tipoPedido: 'VITRINA',
+        fechaEntrega: { [Op.between]: [inicioDia, finDia] },
+      },
+      attributes: ['cliente'],
+      transaction: t,
+    });
+
+    let maxConsecutivo = 0;
+    for (const item of existentesHoy) {
+      const match = String(item.cliente || '').match(/#(\d+)$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (!isNaN(num) && num > maxConsecutivo) {
+          maxConsecutivo = num;
+        }
+      }
+    }
+
+    const nowMs = Date.now();
+    const loteId = `LOTE-${nowMs}`;
+    const baseTs = nowMs.toString().slice(-5);
+
+    const registros = [];
+    for (let i = 0; i < cantInt; i++) {
+      const consecutivo = maxConsecutivo + i + 1;
+      const numEtiqueta = String(consecutivo).padStart(2, '0');
+      const idx2 = String(i % 100).padStart(2, '0');
+      const rand2 = Math.floor(10 + Math.random() * 90);
+      const newId = `PED-${baseTs}${idx2}${rand2}`;
+
+      registros.push({
+        id: newId,
+        cliente: `${prefijoLimpio} #${numEtiqueta}`,
+        telefono: '',
+        categoria: categoriasArr,
+        descripcion: descripcion ? String(descripcion).trim() : '',
+        fechaEntrega: fechaBase,
+        costoTotal: Number(precioNum.toFixed(2)),
+        estado: 'pendiente',
+        porciones: porcionesArr,
+        saborPan: saboresArr,
+        tipoEntrega: 'sucursal',
+        direccion: '',
+        abonos: [],
+        imagenesReferencia: [],
+        tipoPedido: 'VITRINA',
+        loteId,
+        etiquetaImpresa: Boolean(marcarImpresas),
+      });
+    }
+
+    const pedidosCreados = await PasteleriaOrder.bulkCreate(registros, { transaction: t });
+    await t.commit();
+
+    const pedidosLigeros = pedidosCreados.map((p) => {
+      const raw = p.toJSON();
+      const { imagenesReferencia, ...ligero } = raw;
+      return ligero;
+    });
+
+    emitPasteleriaBatchUpdate('batch_created', { pedidos: pedidosLigeros, loteId });
+
+    res.status(201).json({
+      message: `Se generaron ${pedidosLigeros.length} pedidos de vitrina correctamente.`,
+      loteId,
+      data: pedidosLigeros,
+    });
+  } catch (error) {
+    await t.rollback();
+    console.error('🔥 Error al crear lote de vitrina:', error);
+    res.status(500).json({ message: 'Error al generar el lote de vitrina', details: error.message });
+  }
+};
+
+export const cancelarSobrantesVitrina = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const { ids, loteId, fecha, motivoCancelacion } = req.body || {};
+
+    const where = {
+      tipoPedido: 'VITRINA',
+      estado: { [Op.notIn]: ['entregado', 'cancelado'] },
+    };
+
+    if (Array.isArray(ids) && ids.length > 0) {
+      where.id = { [Op.in]: ids };
+    } else if (loteId) {
+      where.loteId = loteId;
+    } else if (fecha) {
+      const f = new Date(fecha);
+      if (!isNaN(f.getTime())) {
+        const inicio = new Date(f);
+        inicio.setHours(0, 0, 0, 0);
+        const fin = new Date(f);
+        fin.setHours(23, 59, 59, 999);
+        where.fechaEntrega = { [Op.between]: [inicio, fin] };
+      }
+    } else {
+      await t.rollback();
+      return res.status(400).json({
+        message: 'Debes indicar ids, loteId o fecha para cancelar sobrantes de vitrina.',
+      });
+    }
+
+    const candidatos = await PasteleriaOrder.findAll({ where, transaction: t });
+
+    const cancelables = [];
+    const omitidosConAbono = [];
+
+    for (const pedido of candidatos) {
+      const totalPagado = (pedido.abonos || []).reduce((sum, ab) => sum + (parseFloat(ab.monto) || 0), 0);
+      if (totalPagado > 0.009) {
+        // Blindaje de caja: si ya recibió dinero, debe cancelarse manualmente uno a uno
+        omitidosConAbono.push({
+          id: pedido.id,
+          cliente: pedido.cliente,
+          abonado: Number(totalPagado.toFixed(2)),
+        });
+      } else {
+        cancelables.push(pedido);
+      }
+    }
+
+    const motivoFinal = (motivoCancelacion && String(motivoCancelacion).trim())
+      ? String(motivoCancelacion).trim()
+      : 'Sobrante de vitrina no vendido';
+
+    const cancelledIds = cancelables.map((p) => p.id);
+
+    if (cancelledIds.length > 0) {
+      await PasteleriaOrder.update(
+        { estado: 'cancelado', motivoCancelacion: motivoFinal },
+        { where: { id: { [Op.in]: cancelledIds } }, transaction: t }
+      );
+    }
+
+    await t.commit();
+
+    if (cancelledIds.length > 0) {
+      emitPasteleriaBatchUpdate('batch_cancelled', {
+        ids: cancelledIds,
+        estado: 'cancelado',
+        motivoCancelacion: motivoFinal,
+      });
+    }
+
+    res.json({
+      message: cancelledIds.length > 0
+        ? `Se cancelaron ${cancelledIds.length} sobrantes de vitrina.`
+        : 'No había sobrantes sin abono para cancelar.',
+      count: cancelledIds.length,
+      cancelledIds,
+      omitidosConAbono,
+    });
+  } catch (error) {
+    await t.rollback();
+    console.error('🔥 Error al cancelar sobrantes de vitrina:', error);
+    res.status(500).json({ message: 'Error al cancelar sobrantes de vitrina', details: error.message });
+  }
+};
+
+export const marcarEtiquetasImpresas = async (req, res) => {
+  try {
+    const { ids } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ message: 'Debes enviar una lista de IDs de pedidos.' });
+    }
+
+    await PasteleriaOrder.update(
+      { etiquetaImpresa: true },
+      { where: { id: { [Op.in]: ids } } }
+    );
+
+    emitPasteleriaBatchUpdate('labels_printed', { ids });
+
+    res.json({ message: 'Etiquetas marcadas como impresas', ids });
+  } catch (error) {
+    console.error('Error al marcar etiquetas impresas:', error);
+    res.status(500).json({ message: 'Error al actualizar estado de impresión' });
   }
 };
 
@@ -394,6 +662,97 @@ export const entregarPedido = async (req, res) => {
   }
 };
 
+// 🔥 NUEVO: Cobra el saldo restante (si existe) y entrega en una sola transacción atómica
+export const cobrarYEntregarPedido = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const { id } = req.params;
+    const { metodo, metodoPago, cliente, telefono } = req.body || {};
+    const userId = req.user?.id || req.userId || req.usuario?.id || null;
+
+    const pedido = await PasteleriaOrder.findByPk(id, { transaction: t });
+    if (!pedido) {
+      await t.rollback();
+      return res.status(404).json({ message: 'Pedido no encontrado' });
+    }
+
+    if (pedido.estado === 'cancelado') {
+      await t.rollback();
+      return res.status(400).json({ message: 'No se puede cobrar ni entregar un pedido cancelado.' });
+    }
+
+    if (pedido.estado === 'entregado') {
+      await t.rollback();
+      return res.status(400).json({ message: 'Este pedido ya fue entregado.' });
+    }
+
+    // Permitir actualizar nombre/teléfono al vuelo (ideal para ventas de vitrina)
+    if (cliente && String(cliente).trim()) {
+      pedido.cliente = String(cliente).trim();
+    }
+    if (telefono !== undefined) {
+      pedido.telefono = String(telefono).trim();
+    }
+
+    const abonosActuales = Array.isArray(pedido.abonos) ? pedido.abonos : [];
+    const totalPagado = abonosActuales.reduce((sum, ab) => sum + (parseFloat(ab.monto) || 0), 0);
+    const costoTotal = parseFloat(pedido.costoTotal) || 0;
+    const restante = Number(Math.max(0, costoTotal - totalPagado).toFixed(2));
+
+    const localNow = new Date();
+
+    if (restante > 0.009) {
+      const metodoReal = metodo || metodoPago || 'efectivo';
+      const metodoSafe = String(metodoReal).toLowerCase();
+
+      let dbMethod = 'CASH';
+      if (metodoSafe.includes('transf')) dbMethod = 'TRANSFER';
+      else if (metodoSafe.includes('tarj') || metodoSafe.includes('card')) dbMethod = 'CARD';
+
+      const etiquetaMovimiento = pedido.tipoPedido === 'VITRINA'
+        ? 'Venta Vitrina'
+        : totalPagado > 0 ? 'Liquidación' : 'Pago Total';
+
+      const tx = await Transaction.create({
+        source: 'PASTELERIA',
+        paymentMethod: dbMethod,
+        amount: restante,
+        description: `${etiquetaMovimiento} Pedido: ${pedido.cliente} ${pedido.id}`,
+        referenceId: pedido.id,
+        createdBy: userId,
+        createdAt: localNow,
+      }, { transaction: t });
+
+      const nuevoAbono = {
+        id: tx.id,
+        fecha: localNow.toISOString(),
+        monto: restante,
+        metodo: dbMethod === 'TRANSFER' ? 'transferencia' : dbMethod === 'CARD' ? 'tarjeta' : 'efectivo',
+      };
+
+      pedido.abonos = [...abonosActuales, nuevoAbono];
+    }
+
+    pedido.estado = 'entregado';
+    await pedido.save({ transaction: t });
+
+    await t.commit();
+    emitPasteleriaUpdate('delivered', pedido);
+
+    res.json({
+      message: restante > 0.009
+        ? `Liquidado ($${restante.toFixed(2)}) y entregado correctamente`
+        : 'Pedido entregado correctamente',
+      montoCobrado: restante,
+      data: pedido,
+    });
+  } catch (error) {
+    await t.rollback();
+    console.error('🔥 Error en cobrarYEntregarPedido:', error);
+    res.status(500).json({ message: 'Error al cobrar y entregar el pedido', details: error.message });
+  }
+};
+
 export const cancelarPedido = async (req, res) => {
   const t = await sequelize.transaction();
   try {
@@ -461,6 +820,9 @@ export const printPedidoTicket = async (req, res) => {
     });
 
     const tipoEntregaStr = pedido.tipoEntrega || 'sucursal';
+    const categoriaSegura = Array.isArray(pedido.categoria)
+      ? (pedido.categoria.map((c) => String(c || '').trim()).filter(Boolean).join(' / ') || 'Pastel')
+      : (String(pedido.categoria || '').trim() || 'Pastel');
     const porcionesSeguras = Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : (pedido.porciones || '');
     const saboresSeguros = Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : (pedido.saborPan || '');
 
@@ -483,7 +845,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`Teléfono:   ${pedido.telefono || 'N/A'}`);
     console.log(`------------------------------------------`);
     console.log(`DETALLES DEL PEDIDO:`);
-    console.log(`Categoría:  ${pedido.categoria || 'Pastel'}`);
+    console.log(`Categoría:  ${categoriaSegura}`);
     if (porcionesSeguras) console.log(`Tamaño:     ${porcionesSeguras}`);
     if (saboresSeguros)   console.log(`Sabores:    ${saboresSeguros}`);
     console.log(`Desc:       ${pedido.descripcion || 'Ninguna'}`);
@@ -543,6 +905,9 @@ export const sharePedidoTicket = async (req, res) => {
     const diaEnt = dEnt.toLocaleDateString('es-MX', { weekday: 'long' });
     const entregaStr = `${diaEnt.charAt(0).toUpperCase() + diaEnt.slice(1)}, ${dEnt.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${dEnt.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
 
+    const categoriaHtml = Array.isArray(pedido.categoria)
+      ? (pedido.categoria.map((c) => String(c || '').trim()).filter(Boolean).join(' / ') || 'Pastel')
+      : (String(pedido.categoria || '').trim() || 'Pastel');
     const porcionesHtml = Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : (pedido.porciones || '');
     const saboresHtml = Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : (pedido.saborPan || '');
 
@@ -622,7 +987,7 @@ export const sharePedidoTicket = async (req, res) => {
               <h3 class="text-[10px] uppercase font-black tracking-widest text-slate-400 mb-3 text-center">— Detalles del Producto —</h3>
               <div class="flex justify-between items-start text-sm gap-4">
                 <span class="font-bold text-slate-500 shrink-0">Categoría:</span>
-                <span class="font-bold text-slate-900 text-right break-words">${pedido.categoria || 'Pastel'}</span>
+                <span class="font-bold text-slate-900 text-right break-words">${categoriaHtml}</span>
               </div>
               ${porcionesHtml ? `
               <div class="flex justify-between items-start text-sm gap-4">

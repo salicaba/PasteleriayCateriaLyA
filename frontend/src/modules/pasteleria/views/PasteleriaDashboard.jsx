@@ -1,18 +1,21 @@
 // src/modules/pasteleria/views/PasteleriaDashboard.jsx
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import toast from 'react-hot-toast';
 import { 
-  CalendarClock, Plus, Search, CheckCircle2, Check, AlertTriangle, Wallet, Banknote,
-  DollarSign, X, FileText, ShoppingBasket, ClockAlert, PackageCheck, Ban, Undo2, Smartphone, 
-  MessageCircle, Loader2, Trash2, RotateCcw, Calculator, Flame, Timer, CalendarDays,
-  PackageX, Receipt, CalendarCheck
+  CalendarClock, Plus, Search, CheckCircle2, AlertTriangle, Wallet, Banknote,
+  DollarSign, X, FileText, ShoppingBasket, ClockAlert, PackageCheck, Ban, Smartphone, 
+  MessageCircle, Loader2, Trash2, Calculator, Flame, Timer, CalendarDays,
+  PackageX, Receipt, CalendarCheck, ScanBarcode, Store
 } from 'lucide-react';
 import { usePedidosController } from '../controllers/usePedidosController';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import NuevoPedidoModal from './NuevoPedidoModal';
 import TicketPasteleriaModal from './TicketPasteleriaModal';
 import DetallePedidoModal from './DetallePedidoModal';
-import client from '../../../api/client';
 import RefundConfirmModal from './RefundConfirmModal';
+import { PasteleriaLabelsModal } from './PasteleriaLabelsModal';
+import client from '../../../api/client';
 
 // --- COMPONENTE INTERNO: CLON EXACTO DE StatCard (CAFETERÍA) ---
 const KpiCard = ({ title, value, icon: Icon, themeColor, isActive, onClick }) => {
@@ -64,15 +67,17 @@ const PasteleriaLoader = () => (
 export default function PasteleriaDashboard() {
   const { 
     pedidos, 
-    pedidosFiltrados, conteos, loading, 
-    activeTab, setActiveTab, searchQuery, setSearchQuery,
+    pedidosFiltrados, conteos, loading, loadPedidos,
+    activeTab, setActiveTab,
+    originFilter, setOriginFilter,
+    searchQuery, setSearchQuery,
     isModalOpen, abrirModalNuevoPedido, cerrarModalNuevoPedido, fechaPredefinida,
     abonoModal, setAbonoModal, abonoForm, setAbonoForm, abrirModalAbono, 
     ticketModal, abrirTicket, cerrarTicket,
     confirmModal, pedirConfirmacion, cerrarConfirmacion, ejecutarAccionConfirmada,
-    detalleModal, abrirDetalles, cerrarDetalles, 
+    detalleModal, abrirDetalles, cerrarDetalles, abrirPedidoPorCodigo,
     pedidoAEditar, iniciarEdicion,               
-    calcularFinanzas, guardarPedido, registrarAbono, 
+    calcularFinanzas, guardarPedido, registrarAbono, cobrarYEntregarPedido,
     successScreen, 
     isSubmitting,
     refundConfirmModal, setRefundConfirmModal, confirmarReembolso
@@ -83,7 +88,33 @@ export default function PasteleriaDashboard() {
   const [showEntregados, setShowEntregados] = useState(false);
   const [modalInputValue, setModalInputValue] = useState('');
 
+  // Estado del Modal de Etiquetas y Lotes de Vitrina
+  const [labelsModal, setLabelsModal] = useState({ isOpen: false, initialSelectedIds: [] });
+
   const lockRef = useRef(false);
+
+  const showToast = useCallback((msg, type = 'success') => {
+    if (type === 'error') toast.error(msg);
+    else if (type === 'warning') toast(msg, { icon: '⚠️' });
+    else toast.success(msg);
+  }, []);
+
+  // ESCÁNER DE CÓDIGO DE BARRAS PARA PASTELERÍA (PED-...)
+  const isScannerEnabled =
+    !loading &&
+    !isModalOpen &&
+    !abonoModal.isOpen &&
+    !confirmModal.isOpen &&
+    !labelsModal.isOpen &&
+    !refundConfirmModal.isOpen &&
+    !ticketModal.isOpen;
+
+  useBarcodeScanner({
+    enabled: isScannerEnabled,
+    onScan: (scannedCode) => {
+      abrirPedidoPorCodigo(scannedCode);
+    },
+  });
 
   useEffect(() => {
     if (abonoModal.isOpen) {
@@ -134,7 +165,58 @@ export default function PasteleriaDashboard() {
     return { hoy, manana, proximos7, today, tomorrow, dayAfterTomorrow };
   }, [pedidos]);
 
-  // 🔥 Métricas inteligentes que separan "Valor del Pedido" vs "Dinero Real en Caja Hoy"
+  // Conteos de Origen (Todos / Encargos / Vitrina) estrictamente por pestaña activa (Activos / Atrasados)
+  const tabOriginCounts = useMemo(() => {
+    let sourceList;
+
+    if (originFilter === 'ALL') {
+      sourceList = pedidosFiltrados || [];
+    } else {
+      const now = new Date();
+      const q = searchQuery.trim().toLowerCase();
+
+      sourceList = (pedidos || []).filter((p) => {
+        if (q) {
+          const catStr = Array.isArray(p.categoria)
+            ? p.categoria.join(' ')
+            : String(p.categoria || '');
+          const tamStr = Array.isArray(p.porciones)
+            ? p.porciones.join(' ')
+            : String(p.porciones || '');
+          const sabStr = Array.isArray(p.saborPan)
+            ? p.saborPan.join(' ')
+            : String(p.saborPan || '');
+          const haystack = `${p.id || ''} ${p.cliente || ''} ${p.telefono || ''} ${catStr} ${tamStr} ${sabStr} ${p.descripcion || ''}`.toLowerCase();
+          return haystack.includes(q);
+        }
+
+        const esEntregado = p.estado === 'entregado';
+        const esCancelado = p.estado === 'cancelado';
+        const fechaEntrega = new Date(p.fechaEntrega);
+
+        if (activeTab === 'atrasados') {
+          return !esEntregado && !esCancelado && fechaEntrega < now;
+        }
+        return !esEntregado && !esCancelado && fechaEntrega >= now;
+      });
+    }
+
+    let encargos = 0;
+    let vitrina = 0;
+
+    sourceList.forEach((p) => {
+      if (p.tipoPedido === 'VITRINA') vitrina += 1;
+      else encargos += 1;
+    });
+
+    return {
+      total: sourceList.length,
+      encargos,
+      vitrina,
+    };
+  }, [pedidos, pedidosFiltrados, originFilter, activeTab, searchQuery]);
+
+  // Métricas inteligentes que separan "Valor del Pedido" vs "Dinero Real en Caja Hoy"
   const panelSummaryMetrics = useMemo(() => {
     const hoyStr = new Date().toDateString();
     const totalPedidos = pedidosFiltrados.length;
@@ -213,34 +295,70 @@ export default function PasteleriaDashboard() {
       transition={{ duration: 0.4, ease: "easeOut" }}
       className="h-full w-full flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300"
     >
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-10 relative">
+      <header className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-10 relative">
         <div className="flex items-center space-x-4">
           <div className="bg-emerald-500 lya:bg-lya-primary text-white lya:text-lya-surface p-3 rounded-2xl shadow-md shadow-emerald-500/20 lya:shadow-lya-primary/20">
             <ShoppingBasket size={28} />
           </div>
           <div>
             <h1 className="text-2xl md:text-3xl font-extrabold text-gray-800 dark:text-white lya:text-lya-text tracking-tight">Pedidos</h1>
-            <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">Gestión general de producción</p>
+            <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1">Gestión general de producción · Escáner activo</p>
           </div>
         </div>
         
-        <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
           <div className="relative w-full sm:w-64">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={18} />
-            <input type="text" placeholder="Buscar pedido..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl pl-10 pr-4 py-3 text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 lya:focus:ring-lya-primary/30 transition-all lya:text-lya-text lya:placeholder-lya-text/40" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-text/40" size={17} />
+            <input
+              type="text"
+              placeholder="Buscar o escanear PED-..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  const candidate = searchQuery.trim().toUpperCase().replace(/'/g, '-');
+                  if (candidate.startsWith('PED-') || /^\d{7,}$/.test(candidate)) {
+                    e.preventDefault();
+                    setSearchQuery('');
+                    abrirPedidoPorCodigo(candidate);
+                  }
+                }
+              }}
+              className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 rounded-xl pl-10 pr-9 py-3 text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text placeholder:font-bold placeholder:text-gray-400 lya:placeholder:text-lya-text/40 outline-none focus:ring-2 focus:ring-emerald-500/20 lya:focus:ring-lya-primary/30 transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 md:hover:text-gray-600 dark:md:hover:text-gray-200 rounded-full transition-colors"
+                title="Limpiar búsqueda"
+              >
+                <X size={15} />
+              </button>
+            )}
           </div>
+
+          {/* BOTÓN: ETIQUETAS Y LOTES DE VITRINA */}
+          <motion.button
+            whileTap={{ scale: 0.95 }}
+            onClick={() => setLabelsModal({ isOpen: true, initialSelectedIds: [] })}
+            className="w-full sm:w-auto bg-orange-50 hover:bg-orange-100 dark:bg-orange-900/25 dark:hover:bg-orange-900/40 lya:bg-lya-primary/15 lya:hover:bg-lya-primary/25 text-orange-600 dark:text-orange-400 lya:text-lya-primary border border-orange-200/80 dark:border-orange-800/50 lya:border-lya-primary/30 px-5 py-3 rounded-xl font-bold shadow-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+          >
+            <ScanBarcode size={19} />
+            <span>Etiquetas</span>
+          </motion.button>
 
           <motion.button 
             whileTap={{ scale: 0.95 }}
             onClick={() => abrirModalNuevoPedido()} 
-            className="w-full sm:w-auto bg-emerald-500 hover:bg-emerald-600 lya:bg-lya-secondary lya:hover:bg-lya-secondary/90 text-white lya:text-lya-surface px-6 py-3 rounded-xl font-bold shadow-md shadow-emerald-500/30 lya:shadow-lya-secondary/30 transform md:hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2"
+            className="w-full sm:w-auto bg-emerald-500 hover:bg-emerald-600 lya:bg-lya-secondary lya:hover:bg-lya-secondary/90 text-white lya:text-lya-surface px-6 py-3 rounded-xl font-bold shadow-md shadow-emerald-500/30 lya:shadow-lya-secondary/30 transform md:hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2 whitespace-nowrap"
           >
             <Plus size={20} /><span>Nuevo Pedido</span>
           </motion.button>
         </div>
       </header>
 
-      {/* 🔥 HUD DE ANTICIPACIÓN Y PRODUCCIÓN NEO-BENTO */}
+      {/* HUD DE ANTICIPACIÓN Y PRODUCCIÓN NEO-BENTO */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 shrink-0 w-full">
         {/* Entregas de Hoy */}
         <div className="bg-gradient-to-br from-red-50 to-white dark:from-red-900/10 dark:to-gray-900 lya:from-red-500/10 lya:to-lya-surface border border-red-100 dark:border-red-900/30 lya:border-red-500/20 p-5 rounded-[2rem] shadow-sm flex items-center justify-between transition-all md:hover:scale-[1.02] relative overflow-hidden">
@@ -286,7 +404,7 @@ export default function PasteleriaDashboard() {
       </div>
 
       {/* --- GRID DE TARJETAS KPI --- */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6 shrink-0 w-full">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-4 shrink-0 w-full">
         <KpiCard 
           title="Activos" value={conteos?.activos || 0} icon={ShoppingBasket} themeColor="blue" 
           isActive={activeTab === 'activos' && !showCancelados && !showEntregados && !searchQuery} 
@@ -312,6 +430,7 @@ export default function PasteleriaDashboard() {
           isActive={showEntregados} 
           onClick={() => { 
             setActiveTab('entregadosHoy'); 
+            setOriginFilter('ALL');
             setSearchQuery(''); 
             setShowEntregados(true);
             setShowCancelados(false);
@@ -322,12 +441,42 @@ export default function PasteleriaDashboard() {
           isActive={showCancelados} 
           onClick={() => { 
             setActiveTab('canceladosHoy'); 
+            setOriginFilter('ALL');
             setSearchQuery(''); 
             setShowCancelados(true);
             setShowEntregados(false);
           }} 
         />
       </div>
+
+      {/* FILTRO RÁPIDO DE ORIGEN (Solo en Activos / Atrasados, con conteo estricto por pestaña) */}
+      {(!showCancelados && !showEntregados) && (conteos.vitrinaActivos > 0 || tabOriginCounts.vitrina > 0 || originFilter !== 'ALL') && (
+        <div className="flex items-center justify-between gap-2 mb-4 shrink-0">
+          <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 lya:bg-lya-surface p-1 rounded-2xl border border-gray-200/80 dark:border-gray-800 lya:border-lya-border/40 shadow-sm">
+            {[
+              { id: 'ALL', label: `Todos (${tabOriginCounts.total})` },
+              { id: 'ENCARGO', label: `Encargos (${tabOriginCounts.encargos})` },
+              { id: 'VITRINA', label: `Vitrina (${tabOriginCounts.vitrina})`, isVitrinaBtn: true },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setOriginFilter(opt.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+                  originFilter === opt.id
+                    ? opt.isVitrinaBtn
+                      ? 'bg-amber-500 text-white shadow-sm'
+                      : 'bg-emerald-500 lya:bg-lya-primary text-white shadow-sm'
+                    : 'text-gray-500 dark:text-gray-400 lya:text-lya-text/60 md:hover:text-gray-800'
+                }`}
+              >
+                {opt.isVitrinaBtn && <Store size={13} />}
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* GRID PRINCIPAL (Solo se muestra si los paneles están cerrados) */}
       {(!showCancelados && !showEntregados) && (
@@ -344,7 +493,7 @@ export default function PasteleriaDashboard() {
             </motion.div>
           ) : (
             <motion.div
-              key={activeTab}
+              key={`${activeTab}-${originFilter}`}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: "easeOut" }}
@@ -353,6 +502,7 @@ export default function PasteleriaDashboard() {
               <AnimatePresence initial={false}>
                 {pedidosFiltrados.map((pedido) => {
                   const finanzas = calcularFinanzas(pedido);
+                  const isVitrina = pedido.tipoPedido === 'VITRINA';
                   const fechaRaw = new Date(pedido.fechaEntrega);
                   const fecha = fechaRaw.toLocaleDateString('es-MX', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute:'2-digit' });
                   
@@ -360,6 +510,10 @@ export default function PasteleriaDashboard() {
                   
                   const isHoy = fechaRaw >= hudMetrics.today && fechaRaw < hudMetrics.tomorrow && !isAtrasado && pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
                   const isManana = fechaRaw >= hudMetrics.tomorrow && fechaRaw < hudMetrics.dayAfterTomorrow && !isAtrasado && pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
+
+                  const catText = Array.isArray(pedido.categoria)
+                    ? pedido.categoria.join(' / ')
+                    : (pedido.categoria || 'Pastel');
 
                   return (
                     <motion.div
@@ -375,13 +529,21 @@ export default function PasteleriaDashboard() {
                       }} 
                       onClick={() => abrirDetalles(pedido)} 
                       className={`cursor-pointer relative overflow-hidden rounded-[2rem] border p-5 shadow-sm transition-[background-color,border-color,box-shadow] duration-200 flex flex-col justify-between h-full bg-white dark:bg-gray-900 lya:bg-lya-surface transform-gpu antialiased
-                        ${finanzas.requiereLiquidacionUrgente ? 'border-rose-500/50 shadow-rose-500/10 lya:border-rose-500/50' : 'border-gray-100 dark:border-gray-800 md:hover:border-emerald-400/50 lya:border-lya-border/30 lya:md:hover:border-lya-secondary/50'}
+                        ${isVitrina ? 'border-amber-300/80 dark:border-amber-700/60' : finanzas.requiereLiquidacionUrgente ? 'border-rose-500/50 shadow-rose-500/10 lya:border-rose-500/50' : 'border-gray-100 dark:border-gray-800 md:hover:border-emerald-400/50 lya:border-lya-border/30 lya:md:hover:border-lya-secondary/50'}
                         ${isAtrasado ? 'border-orange-500/50 shadow-orange-500/10' : ''}`}
                     >
-                      {/* 🔥 ETIQUETAS DE PRODUCCIÓN (BADGES) */}
-                      {isAtrasado && <div className="absolute top-0 right-0 bg-rose-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10">ATRASADO</div>}
-                      {isHoy && <div className="absolute top-0 right-0 bg-red-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10 animate-pulse flex items-center gap-1"><Flame size={12}/> ¡ENTREGAR HOY!</div>}
-                      {isManana && <div className="absolute top-0 right-0 bg-orange-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10 flex items-center gap-1"><Timer size={12}/> AVANZAR HOY</div>}
+                      {/* ETIQUETAS DE PRODUCCIÓN (BADGES) */}
+                      {isVitrina ? (
+                        <div className="absolute top-0 right-0 bg-amber-500 text-white text-[10px] font-black px-3 py-1 rounded-bl-xl shadow-sm z-10 flex items-center gap-1">
+                          <Store size={11} /> VITRINA
+                        </div>
+                      ) : (
+                        <>
+                          {isAtrasado && <div className="absolute top-0 right-0 bg-rose-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10">ATRASADO</div>}
+                          {isHoy && <div className="absolute top-0 right-0 bg-red-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10 animate-pulse flex items-center gap-1"><Flame size={12}/> ¡ENTREGAR HOY!</div>}
+                          {isManana && <div className="absolute top-0 right-0 bg-orange-500 text-white text-[10px] font-bold px-3 py-1 rounded-bl-xl shadow-sm z-10 flex items-center gap-1"><Timer size={12}/> AVANZAR HOY</div>}
+                        </>
+                      )}
 
                       <div>
                         <div className="flex justify-between items-start mb-4">
@@ -396,23 +558,29 @@ export default function PasteleriaDashboard() {
 
                         <div className="flex flex-wrap gap-2 mb-4 mt-2">
                           <span className="text-[10px] font-extrabold bg-indigo-50 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50 lya:border-indigo-800/50 px-2 py-1 rounded-md shadow-sm">
-                            {pedido.categoria || 'Pastel'}
+                            {catText}
                           </span>
                           {pedido.porciones?.map((p, idx) => <span key={idx} className="text-[10px] font-bold bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400 lya:bg-lya-bg lya:text-lya-text px-2 py-1 rounded-md border border-amber-100 dark:border-amber-900/30 lya:border-lya-border/40">{p}</span>)}
                           {pedido.saborPan?.map((s, idx) => <span key={idx} className="text-[10px] font-bold bg-purple-50 text-purple-600 dark:bg-purple-900/20 dark:text-purple-400 lya:bg-lya-bg lya:text-lya-text px-2 py-1 rounded-md border border-purple-100 dark:border-purple-900/30 lya:border-lya-border/40">{s}</span>)}
                         </div>
                         
-                        <p className="text-sm text-gray-600 dark:text-gray-400 lya:text-lya-text/70 mb-6 line-clamp-2 min-h-[40px] italic">"{pedido.descripcion}"</p>
+                        <p className="text-sm text-gray-600 dark:text-gray-400 lya:text-lya-text/70 mb-6 line-clamp-2 min-h-[40px] italic">
+                          {pedido.descripcion ? `"${pedido.descripcion}"` : (isVitrina ? 'Producción libre lista para venta en mostrador' : '')}
+                        </p>
                       </div>
 
                       <div className="bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg/50 rounded-2xl p-4 border border-gray-100 dark:border-gray-700/50 lya:border-lya-border/30">
                         <div className="flex justify-between text-xs font-bold mb-2 uppercase tracking-widest text-gray-400 lya:text-lya-text/50">
                           <span>Total</span>
-                          <span className="text-gray-800 dark:text-white lya:text-lya-text">${parseFloat(pedido.costoTotal).toFixed(2)}</span>
+                          <span className="text-gray-800 dark:text-white lya:text-lya-text">${(parseFloat(pedido.costoTotal) || 0).toFixed(2)}</span>
                         </div>
                         
                         <div className="h-1.5 w-full bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 rounded-full overflow-hidden mb-4">
-                          <motion.div initial={false} animate={{ width: `${Math.min((finanzas.totalPagado / pedido.costoTotal) * 100, 100)}%` }} className={`h-full ${finanzas.estaLiquidado ? 'bg-emerald-500 lya:bg-lya-secondary' : 'bg-amber-400 lya:bg-lya-primary'}`} />
+                          <motion.div
+                            initial={false}
+                            animate={{ width: `${pedido.costoTotal > 0 ? Math.min((finanzas.totalPagado / pedido.costoTotal) * 100, 100) : 100}%` }}
+                            className={`h-full ${finanzas.estaLiquidado ? 'bg-emerald-500 lya:bg-lya-secondary' : 'bg-amber-400 lya:bg-lya-primary'}`}
+                          />
                         </div>
 
                         <div className="flex justify-between items-center">
@@ -463,7 +631,7 @@ export default function PasteleriaDashboard() {
       )}
 
       {/* ========================================================================= */}
-      {/* 🔥 PANEL LATERAL DESLIZANTE CON DESGLOSE CONTABLE CLARO                   */}
+      {/* PANEL LATERAL DESLIZANTE CON DESGLOSE CONTABLE CLARO                      */}
       {/* ========================================================================= */}
       <AnimatePresence>
         {(showCancelados || showEntregados) && (
@@ -471,7 +639,7 @@ export default function PasteleriaDashboard() {
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} 
               transition={{ duration: 0.2, ease: "easeOut" }} 
-              onClick={() => { setShowCancelados(false); setShowEntregados(false); setActiveTab('activos'); }} 
+              onClick={() => { setShowCancelados(false); setShowEntregados(false); setActiveTab('activos'); setOriginFilter('ALL'); }} 
               className="absolute inset-0 bg-black/60 backdrop-blur-sm z-0" 
             />
             <motion.div 
@@ -498,7 +666,7 @@ export default function PasteleriaDashboard() {
                 </div>
                 <motion.button 
                   whileTap={{ scale: 0.95 }}
-                  onClick={() => { setShowCancelados(false); setShowEntregados(false); setActiveTab('activos'); }} 
+                  onClick={() => { setShowCancelados(false); setShowEntregados(false); setActiveTab('activos'); setOriginFilter('ALL'); }} 
                   className="p-2 bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
                 >
                   <X size={20} className="text-gray-500" />
@@ -506,10 +674,8 @@ export default function PasteleriaDashboard() {
               </div>
 
               <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar pb-10">
-                {/* 🔥 RESUMEN EJECUTIVO COMPACTO + DESGLOSE DE CAJA */}
                 {pedidosFiltrados.length > 0 && (
                   <div className="space-y-2.5">
-                    {/* FILA 1: CANTIDAD DE PEDIDOS Y VALOR COMERCIAL DE LOS PASTELES */}
                     <div className="grid grid-cols-2 gap-3 p-3.5 bg-gray-50 dark:bg-gray-800/60 lya:bg-lya-bg border border-gray-200/70 dark:border-gray-800 lya:border-lya-border/40 rounded-2xl">
                       <div className="flex items-center gap-2.5">
                         <div className={`p-2 rounded-xl shrink-0 ${showCancelados ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500'}`}>
@@ -540,7 +706,6 @@ export default function PasteleriaDashboard() {
                       </div>
                     </div>
 
-                    {/* FILA 2: REALIDAD EN CAJA (PARA QUE EL DUEÑO O CAJERO NO SE CONFUNDA) */}
                     {showCancelados ? (
                       <div className="grid grid-cols-2 gap-2.5">
                         <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-red-50/80 dark:bg-red-950/30 border border-red-200/70 dark:border-red-900/40">
@@ -632,6 +797,9 @@ export default function PasteleriaDashboard() {
                         const saboresList = Array.isArray(pedido.saborPan)
                           ? pedido.saborPan
                           : (pedido.saborPan ? [pedido.saborPan] : []);
+                        const catText = Array.isArray(pedido.categoria)
+                          ? pedido.categoria.join(' / ')
+                          : (pedido.categoria || 'Pastel Personalizado');
 
                         if (showCancelados) {
                           const motivoMostrar = pedido.motivoCancelacion || pedido.cancelReason || pedido.motivo || 'Cancelado desde POS';
@@ -642,7 +810,6 @@ export default function PasteleriaDashboard() {
                               onClick={() => abrirDetalles(pedido)}
                               className="cursor-pointer p-4 border border-red-200/80 dark:border-red-900/40 bg-red-50/70 dark:bg-red-950/20 rounded-2xl transition-all hover:shadow-md"
                             >
-                              {/* CABECERA DE LA TARJETA */}
                               <div className="flex justify-between items-start mb-2">
                                 <span className="font-black text-gray-900 dark:text-white lya:text-lya-text text-base">
                                   {pedido.id}
@@ -659,7 +826,6 @@ export default function PasteleriaDashboard() {
                                 </div>
                               </div>
 
-                              {/* INSIGNIA DEL CLIENTE Y SERVICIO */}
                               <div className="mb-3">
                                 <div className="inline-flex flex-col bg-white dark:bg-gray-800 lya:bg-lya-bg border border-red-200 dark:border-red-900/50 text-red-500 dark:text-red-400 px-2.5 py-1.5 rounded-lg shadow-sm">
                                   <span className="text-[10px] font-black uppercase tracking-widest leading-none">
@@ -672,7 +838,6 @@ export default function PasteleriaDashboard() {
                                 </div>
                               </div>
 
-                              {/* DESGLOSE DEL PRODUCTO */}
                               <div className="mb-3 bg-white/90 dark:bg-gray-900/60 lya:bg-lya-bg rounded-xl p-2.5 border border-red-100 dark:border-red-900/30 space-y-1.5">
                                 <p className="text-[9px] font-black uppercase tracking-wider text-gray-400 mb-1">
                                   Detalle del pedido anulado
@@ -681,7 +846,7 @@ export default function PasteleriaDashboard() {
                                   <div className="flex items-center gap-1.5 pr-2">
                                     <span className="font-black text-red-500">1x</span>
                                     <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text">
-                                      {pedido.categoria || 'Pastel Personalizado'}
+                                      {catText}
                                     </span>
                                   </div>
                                   <span className="font-bold text-gray-400 line-through shrink-0">
@@ -765,13 +930,12 @@ export default function PasteleriaDashboard() {
                                 </div>
                               </div>
 
-                              {/* DESGLOSE DEL PEDIDO ENTREGADO + HISTORIAL DE PAGO */}
                               <div className="mb-3 bg-white/90 dark:bg-gray-900/60 lya:bg-lya-bg rounded-xl p-2.5 border border-green-100 dark:border-green-900/30 space-y-1.5">
                                 <div className="flex items-center justify-between text-xs py-0.5">
                                   <div className="flex items-center gap-1.5 pr-2">
                                     <span className="font-black text-emerald-600">1x</span>
                                     <span className="font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text">
-                                      {pedido.categoria || 'Pastel Personalizado'}
+                                      {catText}
                                     </span>
                                   </div>
                                   <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -793,7 +957,6 @@ export default function PasteleriaDashboard() {
                                   </div>
                                 )}
 
-                                {/* Aclaración automática de cuándo se cobró este pedido */}
                                 <div className="flex items-center justify-between text-[10px] pt-1.5 border-t border-gray-100 dark:border-gray-800 font-bold text-gray-500 dark:text-gray-400">
                                   <span>Cobrado hoy: <b className="text-emerald-600 dark:text-emerald-400">+${pagadoHoyPedido.toFixed(2)}</b></span>
                                   {pagadoAntesPedido > 0 && (
@@ -934,7 +1097,17 @@ export default function PasteleriaDashboard() {
         onClose={cerrarDetalles} 
         pedido={detalleModal.pedido} 
         onEdit={iniciarEdicion}
+        onAbonar={abrirModalAbono}
+        onEntregar={(p) => pedirConfirmacion(p, 'entregar')}
+        onCancelar={(p) => pedirConfirmacion(p, 'cancelar')}
+        onCobrarYEntregar={cobrarYEntregarPedido}
+        onOpenTicket={abrirTicket}
+        onOpenLabels={(p) => {
+          cerrarDetalles();
+          setLabelsModal({ isOpen: true, initialSelectedIds: [p.id] });
+        }}
         calcularFinanzas={calcularFinanzas}
+        isSubmitting={isSubmitting}
       />
 
       <NuevoPedidoModal 
@@ -953,6 +1126,20 @@ export default function PasteleriaDashboard() {
         onConfirm={confirmarReembolso}
         isSubmitting={isSubmitting}
       />
+
+      {/* MODAL DE ETIQUETAS EN HOJA CARTA Y LOTES DE VITRINA */}
+      <AnimatePresence>
+        {labelsModal.isOpen && (
+          <PasteleriaLabelsModal
+            isOpen={labelsModal.isOpen}
+            onClose={() => setLabelsModal({ isOpen: false, initialSelectedIds: [] })}
+            pedidos={pedidos}
+            onOrdersChanged={() => loadPedidos(false)}
+            showToast={showToast}
+            initialSelectedIds={labelsModal.initialSelectedIds}
+          />
+        )}
+      </AnimatePresence>
       
       <div className="relative z-[9999]">
         <TicketPasteleriaModal isOpen={ticketModal.isOpen} onClose={cerrarTicket} pedido={ticketModal.pedido} calcularFinanzas={calcularFinanzas} />
@@ -963,7 +1150,7 @@ export default function PasteleriaDashboard() {
           const p = abonoModal.pedido;
           const fin = calcularFinanzas(p);
           
-          const costoFormat = parseFloat(p.costoTotal).toFixed(2);
+          const costoFormat = (parseFloat(p.costoTotal) || 0).toFixed(2);
           
           const montoIngresadoNum = parseFloat(abonoForm.monto) || 0;
           const recibidoNum = parseFloat(abonoForm.recibido) || 0;

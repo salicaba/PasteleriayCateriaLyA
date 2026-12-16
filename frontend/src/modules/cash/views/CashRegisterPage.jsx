@@ -49,6 +49,27 @@ const formatSourceLabel = (source) => {
   return source || 'CAJA';
 };
 
+const formatPasteleriaCategoria = (rawCat, fallback = 'Pastel Personalizado') => {
+  if (!rawCat) return fallback;
+  if (Array.isArray(rawCat)) {
+    const joined = rawCat.map((c) => String(c || '').trim()).filter(Boolean).join(' / ');
+    return joined || fallback;
+  }
+  const str = String(rawCat).trim();
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        const joined = parsed.map((c) => String(c || '').trim()).filter(Boolean).join(' / ');
+        return joined || fallback;
+      }
+    } catch {
+      // Texto plano normal
+    }
+  }
+  return str || fallback;
+};
+
 export const CashRegisterPage = ({ user }) => {
   const { 
     transactions, loading, selectedDate, setSelectedDate, resumen, 
@@ -224,9 +245,10 @@ export const CashRegisterPage = ({ user }) => {
         const posProductMatch = (group.posOrder?.items || []).some((i) =>
           (i.product?.name || '').toLowerCase().includes(term)
         );
+        const catPastelStr = formatPasteleriaCategoria(group.pasteleriaOrder?.categoria, '');
         const pasteleriaClientMatch =
           (group.pasteleriaOrder?.cliente || '').toLowerCase().includes(term) ||
-          (group.pasteleriaOrder?.categoria || '').toLowerCase().includes(term);
+          catPastelStr.toLowerCase().includes(term);
 
         if (
           !descMatch &&
@@ -267,6 +289,14 @@ export const CashRegisterPage = ({ user }) => {
         tipoOp = '💳 Abono Parcial';
         badgeStyle =
           'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/50';
+      } else if (mainDesc.toLowerCase().startsWith('venta vitrina')) {
+        tipoOp = '🏪 Venta Vitrina';
+        badgeStyle =
+          'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800/50';
+      } else if (mainDesc.toLowerCase().startsWith('pago total')) {
+        tipoOp = '✅ Pago Total';
+        badgeStyle =
+          'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/50';
       } else if (mainDesc.toLowerCase().startsWith('liquidaci')) {
         tipoOp = '✅ Liquidación Final';
         badgeStyle =
@@ -307,7 +337,7 @@ export const CashRegisterPage = ({ user }) => {
         costoTotalPed,
         totalAbonadoPed,
         restaPed,
-        categoriaPastel: ped?.categoria || 'Pastel Personalizado',
+        categoriaPastel: formatPasteleriaCategoria(ped?.categoria, 'Pastel Personalizado'),
         descripcionPastel: ped?.descripcion || null,
         porcionesList,
         saboresList,

@@ -4,13 +4,17 @@ import {
   getPedidos, 
   getPedidoById,
   createPedido, 
+  createLoteVitrina,          // 🔥 NUEVO: Crear lote de pedidos adelantados (Vitrina)
+  cancelarSobrantesVitrina,   // 🔥 NUEVO: Cancelación en bloque de sobrantes sin abono
+  marcarEtiquetasImpresas,    // 🔥 NUEVO: Marcar etiquetas como impresas
   addAbono, 
   updateEstado, 
   updatePedido,
   printPedidoTicket,   
   sharePedidoTicket,
-  entregarPedido,    // 🔥 NUEVO: Para marcar entregas
-  cancelarPedido     // 🔥 NUEVO: Cancela pedido y anula dinero en Caja
+  entregarPedido,
+  cobrarYEntregarPedido,      // 🔥 NUEVO: Liquida restante y entrega en una sola transacción
+  cancelarPedido
 } from './pasteleria.controller.js';
 import { verifyToken } from '../../middlewares/auth.middleware.js';
 
@@ -30,6 +34,13 @@ router.use(verifyToken);
 // ==========================================
 // 🔒 RUTAS PRIVADAS (Solo Empleados / Admins)
 // ==========================================
+
+// 🔥 RUTAS ESTÁTICAS DE VITRINA Y ETIQUETAS (SIEMPRE ANTES DE /pedidos/:id)
+router.post('/pedidos/vitrina-lote', createLoteVitrina);
+router.put('/pedidos/vitrina-cancelar-sobrantes', cancelarSobrantesVitrina);
+router.put('/pedidos/etiquetas-impresas', marcarEtiquetasImpresas);
+
+// CRUD y operaciones por pedido
 router.get('/pedidos', getPedidos);
 router.get('/pedidos/:id', getPedidoById);
 router.post('/pedidos', createPedido);
@@ -40,8 +51,9 @@ router.post('/pedidos/:id/print', printPedidoTicket);
 // Ruta global de estados (Mantenida por retrocompatibilidad)
 router.put('/pedidos/:id/estado', updateEstado);
 
-// 🔥 NUEVAS RUTAS DE ESTADOS ESPECÍFICOS (Con sincronización de caja y transacciones)
+// Rutas de estados específicos (Con sincronización de caja y transacciones)
 router.put('/pedidos/:id/entregar', entregarPedido);
+router.put('/pedidos/:id/cobrar-entregar', cobrarYEntregarPedido);
 router.put('/pedidos/:id/cancelar', cancelarPedido);
 
 export default router;
