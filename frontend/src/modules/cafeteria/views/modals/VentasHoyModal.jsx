@@ -1,5 +1,5 @@
 // src/modules/cafeteria/views/modals/VentasHoyModal.jsx
-import React, { useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CheckCircle,
@@ -12,8 +12,10 @@ import {
   Receipt,
   Coffee,
   CakeSlice,
-  Link2
+  Link2,
+  Search
 } from 'lucide-react';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 
 const parseCleanAccount = (str) => {
   if (!str) return 'General';
@@ -36,12 +38,41 @@ const isPasteleriaDept = (dept) => {
     .includes('PASTELERIA');
 };
 
+const normalizeScanCode = (str) =>
+  String(str || '').trim().toUpperCase().replace(/'/g, '-');
+
+const isPosPrefixedCode = (str) =>
+  /^(MIX|CAF|PAS|MOS)-[A-Z0-9]{4,}$/.test(normalizeScanCode(str));
+
+const extractPosCoreToken = (str) =>
+  normalizeScanCode(str).replace(/^(MIX|CAF|PAS|MOS)-/, '');
+
 export const VentasHoyModal = ({
   isOpen,
   onClose,
   ingresosTotales = [],
-  vendidosOrders = []
+  vendidosOrders = [],
+  initialSearch = ''
 }) => {
+  const [searchTerm, setSearchTerm] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setSearchTerm(initialSearch ? normalizeScanCode(initialSearch) : '');
+    } else {
+      setSearchTerm('');
+    }
+  }, [isOpen, initialSearch]);
+
+  // Escáner activo mientras Vendidos Hoy está abierto
+  useBarcodeScanner({
+    enabled: isOpen,
+    onScan: (scannedCode) => {
+      const clean = normalizeScanCode(scannedCode);
+      if (clean) setSearchTerm(clean);
+    },
+  });
+
   // 🔥 Agrupamos transacciones mixtas (CAF-xxxxxx + PAS-xxxxxx) en una sola tarjeta de venta
   const groupedSales = useMemo(() => {
     const validTxs = (ingresosTotales || []).filter(
@@ -55,7 +86,6 @@ export const VentasHoyModal = ({
       const isPosFolio = rawFolio.startsWith('CAF-') || rawFolio.startsWith('PAS-');
       const baseFolio = isPosFolio ? rawFolio.replace(/^(CAF-|PAS-)/, '') : null;
 
-      // Clave única por cobro (une CAF-123456 y PAS-123456 en un mismo registro)
       const groupKey = baseFolio ? `POS_${baseFolio}` : `TX_${tx.id}`;
 
       if (!groupsMap.has(groupKey)) {
@@ -108,47 +138,24 @@ export const VentasHoyModal = ({
     );
   }, [ingresosTotales]);
 
-  // 📊 KPIs del Resumen Ejecutivo Superior
-  const summaryMetrics = useMemo(() => {
-    let totalNeto = 0;
-    let totalCafeteria = 0;
-    let totalPasteleria = 0;
-
-    groupedSales.forEach((sale) => {
-      totalNeto += sale.totalAmount;
-      totalCafeteria += sale.cafeteriaAmount;
-      totalPasteleria += sale.pasteleriaAmount;
-    });
-
-    return {
-      totalVentasCount: groupedSales.length,
-      totalNeto,
-      totalCafeteria,
-      totalPasteleria
-    };
-  }, [groupedSales]);
-
   // Helper para extraer origen, cuenta y productos vendidos sin duplicar textos
   const resolveSaleDetails = (sale) => {
     const mainDesc = sale.descriptions[0] || '';
     const orderObj = (vendidosOrders || []).find((o) => o.id === sale.referenceId);
     const isPedidoPasteleria = String(sale.referenceId || '').startsWith('PED-');
 
-    // Detectar si fue cobro de una cuenta específica ("Cuenta: Nombre")
     let cuentaPagada = null;
     const cuentaMatch = mainDesc.match(/Cuenta:\s*([^\[\|]+?)(?:\s+\[Promo|\s+(?:CAF|PAS)-|$)/i);
     if (cuentaMatch && cuentaMatch[1]) {
       cuentaPagada = cuentaMatch[1].trim();
     }
 
-    // Detectar descuento de promoción aplicado al ticket
     let promoText = null;
     const promoMatch = mainDesc.match(/\[(Promo\s*-\$[\d.]+)\]/i);
     if (promoMatch && promoMatch[1]) {
       promoText = promoMatch[1];
     }
 
-    // Título principal (Mesa #X, Mostrador, Para Llevar #X o Pedido Pastelería)
     let tituloOrigen = 'Cobro Registrado';
     const parenMatch = mainDesc.match(/\((.*?)\)/);
     if (parenMatch && parenMatch[1]) {
@@ -163,7 +170,6 @@ export const VentasHoyModal = ({
         : orderObj.ticketId.split(' - ')[0];
     }
 
-    // Subtítulo estandarizado ("CUENTA GENERAL" sin dos puntos, o "CUENTA: NOMBRE")
     const cleanAccountName = parseCleanAccount(cuentaPagada);
     const isGeneralAccount =
       !cuentaPagada ||
@@ -192,7 +198,6 @@ export const VentasHoyModal = ({
       }
     }
 
-    // Productos asociados a esta venta (agrupados para no repetir renglones idénticos)
     let itemsVendidos = [];
     if (orderObj && Array.isArray(orderObj.items)) {
       const activeOrderItems = orderObj.items.filter(
@@ -239,6 +244,59 @@ export const VentasHoyModal = ({
     };
   };
 
+  // Pre-enriquecemos y filtramos por búsqueda/escaneo (MIX, CAF, PAS, MOS, PED, cliente, mesa o producto)
+  const filteredSales = useMemo(() => {
+    const decorated = groupedSales.map((sale) => ({
+      sale,
+      details: resolveSaleDetails(sale)
+    }));
+
+    if (!searchTerm.trim()) return decorated;
+
+    const term = searchTerm.trim().toLowerCase().replace(/'/g, '-');
+    const hasPosPrefix = isPosPrefixedCode(term);
+    const coreTerm = hasPosPrefix ? extractPosCoreToken(term).toLowerCase() : term;
+
+    const matchesToken = (val) => {
+      const lower = String(val || '').toLowerCase();
+      return lower.includes(term) || (hasPosPrefix && coreTerm.length >= 4 && lower.includes(coreTerm));
+    };
+
+    return decorated.filter(({ sale, details }) => {
+      if (matchesToken(sale.referenceId)) return true;
+      if (sale.folios.some(matchesToken)) return true;
+      if (sale.descriptions.some(matchesToken)) return true;
+      if (matchesToken(details.tituloOrigen)) return true;
+      if (matchesToken(details.etiquetaCuenta)) return true;
+      if (String(sale.totalAmount).includes(term)) return true;
+      if (details.itemsVendidos.some((i) => (i.product?.name || '').toLowerCase().includes(term))) {
+        return true;
+      }
+      return false;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupedSales, vendidosOrders, searchTerm]);
+
+  // 📊 KPIs del Resumen Ejecutivo Superior (sobre el total real del día)
+  const summaryMetrics = useMemo(() => {
+    let totalNeto = 0;
+    let totalCafeteria = 0;
+    let totalPasteleria = 0;
+
+    groupedSales.forEach((sale) => {
+      totalNeto += sale.totalAmount;
+      totalCafeteria += sale.cafeteriaAmount;
+      totalPasteleria += sale.pasteleriaAmount;
+    });
+
+    return {
+      totalVentasCount: groupedSales.length,
+      totalNeto,
+      totalCafeteria,
+      totalPasteleria
+    };
+  }, [groupedSales]);
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -258,31 +316,62 @@ export const VentasHoyModal = ({
             className="relative z-10 w-full max-w-md h-[100dvh] bg-white dark:bg-gray-900 lya:bg-lya-surface shadow-2xl flex flex-col"
           >
             {/* ENCABEZADO */}
-            <div className="flex items-center justify-between p-6 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/40 shrink-0">
-              <div className="flex items-center gap-3 text-[#24d366]">
-                <div className="p-2 bg-[#24d366]/10 rounded-xl">
-                  <CheckCircle size={24} />
+            <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/40 shrink-0 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3 text-[#24d366]">
+                  <div className="p-2 bg-[#24d366]/10 rounded-xl">
+                    <CheckCircle size={24} />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text leading-tight">
+                      Vendidos Hoy
+                    </h2>
+                    <p className="text-xs font-medium text-gray-400">
+                      Flujo de cobros · Escáner activo
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text leading-tight">
-                    Vendidos Hoy
-                  </h2>
-                  <p className="text-xs font-medium text-gray-400">
-                    Flujo de cobros y desglose por caja
-                  </p>
-                </div>
+                <button
+                  onClick={onClose}
+                  className="p-2 bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
+                >
+                  <X size={20} className="text-gray-500" />
+                </button>
               </div>
-              <button
-                onClick={onClose}
-                className="p-2 bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-              >
-                <X size={20} className="text-gray-500" />
-              </button>
+
+              {/* BUSCADOR / ESCÁNER DE TICKETS DE HOY */}
+              <div className="relative">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Buscar o escanear MIX, CAF, mesa..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchTerm.trim()) {
+                      e.preventDefault();
+                      const clean = normalizeScanCode(searchTerm);
+                      if (clean !== searchTerm) setSearchTerm(clean);
+                    }
+                  }}
+                  className="w-full pl-9 pr-9 py-2.5 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 rounded-xl text-xs font-semibold text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 focus:ring-[#24d366]/30 transition-all placeholder:font-normal placeholder:text-gray-400"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-full transition-colors"
+                    title="Limpiar filtro"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar pb-10">
               {/* RESUMEN EJECUTIVO SUPERIOR */}
-              {groupedSales.length > 0 && (
+              {groupedSales.length > 0 && !searchTerm.trim() && (
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-2 gap-3 p-3.5 bg-gray-50 dark:bg-gray-800/60 lya:bg-lya-bg border border-gray-200/70 dark:border-gray-800 lya:border-lya-border/40 rounded-2xl">
                     <div className="flex items-center gap-2.5">
@@ -343,14 +432,27 @@ export const VentasHoyModal = ({
                 </div>
               )}
 
-              {/* LISTA DE VENTAS UNIFICADAS SIN ETIQUETAS REPETIDAS */}
-              {groupedSales.length > 0 ? (
+              {/* LISTA DE VENTAS UNIFICADAS */}
+              {filteredSales.length > 0 ? (
                 <div>
-                  <h3 className="text-xs font-black uppercase text-gray-400 tracking-widest mb-3">
-                    Historial de Cobros ({groupedSales.length})
-                  </h3>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-xs font-black uppercase text-gray-400 tracking-widest">
+                      {searchTerm.trim()
+                        ? `Coincidencias (${filteredSales.length})`
+                        : `Historial de Cobros (${filteredSales.length})`}
+                    </h3>
+                    {searchTerm.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        className="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 hover:underline"
+                      >
+                        Ver todos
+                      </button>
+                    )}
+                  </div>
                   <div className="space-y-3">
-                    {groupedSales.map((sale) => {
+                    {filteredSales.map(({ sale, details }) => {
                       const esReembolso = sale.totalAmount < 0;
                       const isMixed =
                         sale.cafeteriaAmount !== 0 && sale.pasteleriaAmount !== 0;
@@ -360,7 +462,7 @@ export const VentasHoyModal = ({
                         tipoMovimientoPasteleria,
                         promoText,
                         itemsVendidos
-                      } = resolveSaleDetails(sale);
+                      } = details;
 
                       const metodoTexto =
                         sale.paymentMethod === 'CASH'
@@ -432,7 +534,7 @@ export const VentasHoyModal = ({
                             </div>
                           </div>
 
-                          {/* INSIGNIAS DE CUENTA Y CAJA (Sin repetir el monto si es de una sola caja) */}
+                          {/* INSIGNIAS DE CUENTA Y CAJA */}
                           <div className="flex flex-wrap items-center gap-1.5 mb-3">
                             <div className="inline-flex items-center bg-white dark:bg-gray-800 lya:bg-lya-bg border border-green-200 dark:border-green-900/50 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-lg shadow-sm">
                               <span className="text-[10px] font-black uppercase tracking-widest leading-none">
@@ -475,7 +577,7 @@ export const VentasHoyModal = ({
                             )}
                           </div>
 
-                          {/* 🔥 DESGLOSE DE PRODUCTOS VENDIDOS (Solo muestra etiqueta de caja por producto si es Ticket Mixto) */}
+                          {/* DESGLOSE DE PRODUCTOS VENDIDOS */}
                           {itemsVendidos.length > 0 && (
                             <div className="mb-3 bg-white/90 dark:bg-gray-900/60 lya:bg-lya-bg rounded-xl p-2.5 border border-green-100 dark:border-green-900/30 space-y-1.5">
                               <p className="text-[9px] font-black uppercase tracking-wider text-gray-400 mb-1">
@@ -562,11 +664,17 @@ export const VentasHoyModal = ({
                   </div>
                 </div>
               ) : (
-                <div className="text-center text-gray-400 mt-10">
+                <div className="text-center text-gray-400 mt-10 px-4">
                   <ShoppingBag size={40} className="mx-auto mb-3 opacity-30" />
-                  <p className="font-bold">Aún no hay ventas</p>
-                  <p className="text-xs">
-                    Los cobros realizados hoy aparecerán aquí detallados.
+                  <p className="font-bold">
+                    {searchTerm.trim()
+                      ? `Sin resultados hoy para "${searchTerm}"`
+                      : 'Aún no hay ventas'}
+                  </p>
+                  <p className="text-xs mt-1 leading-relaxed">
+                    {searchTerm.trim()
+                      ? 'Si el ticket pertenece a una fecha anterior, escanéalo en el módulo de Caja para ver su historial completo.'
+                      : 'Los cobros realizados hoy aparecerán aquí detallados.'}
                   </p>
                 </div>
               )}

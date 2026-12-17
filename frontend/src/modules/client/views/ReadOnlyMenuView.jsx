@@ -969,7 +969,7 @@ export function ReadOnlyMenuView() {
                 <div className="p-3.5 rounded-2xl bg-amber-50/85 dark:bg-amber-950/30 lya:bg-[#F3EBE0] border border-amber-200 dark:border-amber-800/50 lya:border-[#D9C4A9] flex items-start gap-2.5">
                   <ShieldAlert size={18} className="text-amber-600 dark:text-amber-400 lya:text-[#78350F] shrink-0 mt-0.5" />
                   <p className="text-[11px] font-bold text-gray-700 dark:text-gray-200 lya:text-[#5D4037] text-justify leading-relaxed">
-                    Los productos con etiqueta del <strong>mismo color</strong> se pueden combinar dentro de una misma cuenta. Toca cualquier etiqueta en el menú para ver todos los productos participantes.
+                    Los productos con etiqueta del <strong>mismo color</strong> se pueden combinar dentro de una misma cuenta mientras siga sin pagar, incluso si pides en varias rondas. Toca cualquier etiqueta en el menú para ver todos los productos participantes.
                   </p>
                 </div>
 

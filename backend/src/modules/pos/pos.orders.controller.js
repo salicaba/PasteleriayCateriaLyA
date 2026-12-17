@@ -1,5 +1,5 @@
 // backend/src/modules/pos/pos.orders.controller.js
-import { getIO } from '../../config/socket.js'; 
+import { getIO } from '../../config/socket.js';
 import Order from './Order.model.js';
 import OrderItem from './OrderItem.model.js';
 import Product from '../menu/Product.model.js';
@@ -26,21 +26,25 @@ const extractPromoMeta = (item) => {
   const plainItem = item.toJSON ? item.toJSON() : item;
   plainItem.isAutoPromo = false;
   plainItem.promoLabel = null;
+  plainItem.promoId = null;
+  plainItem.promoType = null;
   plainItem.precioOriginal = null;
   plainItem.isTransferred = false;
   plainItem.transfers = [];
-  plainItem._isReleased = false; 
+  plainItem._isReleased = false;
   plainItem._isPaid = false;
-  
+
   if (plainItem.notes) {
     try {
       let parsedNotes = JSON.parse(plainItem.notes);
       if (Array.isArray(parsedNotes)) {
         const meta = parsedNotes.find(n => n && n._isPromoMeta);
         if (meta) {
-          plainItem.isAutoPromo = meta.isAutoPromo;
-          plainItem.promoLabel = meta.promoLabel;
-          plainItem.precioOriginal = meta.precioOriginal;
+          plainItem.isAutoPromo = Boolean(meta.isAutoPromo);
+          plainItem.promoLabel = meta.promoLabel || null;
+          plainItem.promoId = meta.promoId || null;
+          plainItem.promoType = meta.promoType || null;
+          plainItem.precioOriginal = meta.precioOriginal ?? null;
           plainItem.isTransferred = Boolean(meta.isTransferred);
           plainItem.transfers = Array.isArray(meta.transfers) ? meta.transfers : [];
         }
@@ -51,7 +55,7 @@ const extractPromoMeta = (item) => {
           plainItem._isPaid = true;
         }
       }
-    } catch(e) {}
+    } catch (e) {}
   }
   return plainItem;
 };
@@ -98,16 +102,16 @@ export const createOrder = async (req, res) => {
   try {
     const { orderType, tableId } = req.body;
     let { ticketId } = req.body;
-    const employeeId = req.user?.id || null; 
-    
+    const employeeId = req.user?.id || null;
+
     const finalTableId = orderType === 'SALON' ? tableId : null;
     const finalOrderType = (orderType === 'SALON' && !finalTableId) ? 'LLEVAR' : orderType;
 
     if (finalOrderType === 'SALON' && finalTableId) {
-      const existingOrders = await Order.findAll({ 
-        where: { tableId: finalTableId, status: ['OPEN', 'PAID'] } 
+      const existingOrders = await Order.findAll({
+        where: { tableId: finalTableId, status: ['OPEN', 'PAID'] }
       });
-      
+
       if (existingOrders.length > 0) {
         return res.status(200).json({ message: 'Orden activa recuperada', order: existingOrders[0] });
       }
@@ -121,13 +125,13 @@ export const createOrder = async (req, res) => {
         const timeCode = Date.now().toString().slice(-6);
         finalTicketId = `MOSTRADOR CAF-${timeCode}${randomNum}`;
       } else {
-        const randomNum = Math.floor(1000 + Math.random() * 9000); 
+        const randomNum = Math.floor(1000 + Math.random() * 9000);
         const timeCode = Date.now().toString().slice(-2);
         const folioSeguro = `${randomNum}${timeCode}`;
         let nombreCliente = 'Cliente';
         if (ticketId) {
-           nombreCliente = String(ticketId).replace(/Llevar\s*#?[0-9\-\s]*/i, '').trim();
-           if (!nombreCliente) nombreCliente = 'Cliente';
+          nombreCliente = String(ticketId).replace(/Llevar\s*#?[0-9\-\s]*/i, '').trim();
+          if (!nombreCliente) nombreCliente = 'Cliente';
         }
         finalTicketId = `Llevar #${folioSeguro}\n${nombreCliente}`;
       }
@@ -135,19 +139,19 @@ export const createOrder = async (req, res) => {
 
     const localNow = new Date();
 
-    const newOrder = await Order.create({ 
-      orderType: finalOrderType, 
-      ticketId: finalTicketId, 
-      tableId: finalTableId, 
-      createdBy: employeeId, 
-      status: 'OPEN', 
+    const newOrder = await Order.create({
+      orderType: finalOrderType,
+      ticketId: finalTicketId,
+      tableId: finalTableId,
+      createdBy: employeeId,
+      status: 'OPEN',
       totalAmount: 0,
       createdAt: localNow
     });
 
     getIO().emit('pos:update');
     res.status(201).json({ message: 'Orden iniciada', order: newOrder });
-  } catch (error) { 
+  } catch (error) {
     console.error("🔥 Error crítico al crear orden:", error);
     if (error.name === 'SequelizeForeignKeyConstraintError') {
       return res.status(400).json({ success: false, message: "La mesa que intentas usar no existe o tu sesión tiene datos cruzados." });
@@ -165,9 +169,9 @@ export const createOrder = async (req, res) => {
 export const addItemsToOrder = async (req, res) => {
   try {
     let { orderId } = req.params;
-    const { items } = req.body; 
+    const { items } = req.body;
     let order = await Order.findByPk(orderId);
-    
+
     if (order && !['OPEN', 'PAID'].includes(order.status)) {
       order = await Order.create({
         orderType: order.orderType,
@@ -177,7 +181,7 @@ export const addItemsToOrder = async (req, res) => {
         status: 'OPEN',
         totalAmount: 0
       });
-      orderId = order.id; 
+      orderId = order.id;
     } else if (!order) {
       return res.status(400).json({ message: 'La orden no existe.' });
     }
@@ -193,38 +197,41 @@ export const addItemsToOrder = async (req, res) => {
     });
 
     const isExpress = order.ticketId && (
-      order.ticketId.startsWith('MOSTRADOR') || 
-      order.ticketId.startsWith('VITRINA') || 
+      order.ticketId.startsWith('MOSTRADOR') ||
+      order.ticketId.startsWith('VITRINA') ||
       order.ticketId.startsWith('MOS-')
     );
 
     const itemsToInsert = items.map(item => {
       let parsedNotes = [];
       if (item.notes) {
-        try { parsedNotes = JSON.parse(item.notes); } catch(e){}
+        try { parsedNotes = JSON.parse(item.notes); } catch (e) {}
         if (!Array.isArray(parsedNotes)) parsedNotes = [parsedNotes];
       }
 
-      if (item.isAutoPromo || item.promoLabel || item.precioOriginal) {
+      if (item.isAutoPromo || item.promoLabel || item.precioOriginal || item.promoId || item.promoType || item.isTransferred) {
         parsedNotes.push({
           _isPromoMeta: true,
           isAutoPromo: item.isAutoPromo || false,
           promoLabel: item.promoLabel || null,
-          precioOriginal: item.precioOriginal || null
+          promoId: item.promoId || null,
+          promoType: item.promoType || null,
+          precioOriginal: item.precioOriginal || null,
+          isTransferred: Boolean(item.isTransferred)
         });
       }
 
       const requiereCocina = reqCocinaMap[item.productId] !== false;
       let statusCocina = 'PENDING';
-      
+
       if (isExpress && !requiereCocina) {
         statusCocina = 'DELIVERED';
       }
 
-      return { 
-        ...item, 
-        orderId, 
-        cuenta: order.orderType === 'LLEVAR' ? 'General' : (item.cuenta || 'General'), 
+      return {
+        ...item,
+        orderId,
+        cuenta: order.orderType === 'LLEVAR' ? 'General' : (item.cuenta || 'General'),
         kitchenStatus: statusCocina,
         isTakeaway: item.isTakeaway || false,
         notes: JSON.stringify(parsedNotes)
@@ -232,9 +239,9 @@ export const addItemsToOrder = async (req, res) => {
     });
 
     await OrderItem.bulkCreate(itemsToInsert);
-    
+
     const subtotalNuevo = items.reduce((sum, item) => sum + Number(item.subtotal), 0);
-    
+
     if (order.status === 'PAID') {
       await order.update({ status: 'OPEN', totalAmount: Number(order.totalAmount) + subtotalNuevo });
     } else {
@@ -253,7 +260,7 @@ export const addItemsToOrder = async (req, res) => {
       if (product && product.controlarStock) {
         const newStock = Math.max(0, product.stockQuantity - qtyToSubstract);
         const isNowAgotado = newStock === 0 || product.isAgotado;
-        
+
         await product.update({ stockQuantity: newStock, isAgotado: isNowAgotado });
         stockAlerts.push({ id: product.id, stock: newStock, isAgotado: isNowAgotado });
       }
@@ -267,13 +274,13 @@ export const addItemsToOrder = async (req, res) => {
     });
 
     getIO().emit('pos:update');
-    getIO().emit('kitchen:update'); 
-    
+    getIO().emit('kitchen:update');
+
     const cleanItems = allItems.map(extractPromoMeta).filter(i => !i._isReleased);
-    
+
     res.status(201).json({ message: 'Productos procesados', orderItems: cleanItems, newOrderId: orderId });
-  } catch (error) { 
-    res.status(500).json({ message: 'Error al agregar productos', error: error.message }); 
+  } catch (error) {
+    res.status(500).json({ message: 'Error al agregar productos', error: error.message });
   }
 };
 
@@ -286,27 +293,27 @@ export const getActiveOrderByTable = async (req, res) => {
     const orders = await Order.findAll({
       where: { tableId, status: ['OPEN', 'PAID'] },
       include: [
-        { 
-          model: OrderItem, 
-          as: 'items', 
+        {
+          model: OrderItem,
+          as: 'items',
           where: { status: 'ACTIVE' },
-          required: false, 
-          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }] 
+          required: false,
+          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }]
         }
       ]
     });
-    
+
     const validOrder = orders.length > 0 ? orders[0].toJSON() : null;
-    
+
     if (validOrder && validOrder.items) {
       validOrder.items = validOrder.items.map(extractPromoMeta).filter(i => !i._isReleased);
       validOrder.totalAmount = validOrder.items.reduce((sum, item) => sum + Number(item.subtotal), 0);
       validOrder.paidAccounts = computeVisiblePaidAccounts(validOrder.items, validOrder.paidAccounts);
     }
-    
+
     res.json({ order: validOrder });
-  } catch (error) { 
-    res.status(500).json({ message: 'Error al recuperar comanda', error: error.message }); 
+  } catch (error) {
+    res.status(500).json({ message: 'Error al recuperar comanda', error: error.message });
   }
 };
 
@@ -324,8 +331,8 @@ export const closeOrder = async (req, res) => {
     }
     getIO().emit('pos:update');
     res.json({ message: 'Mesa liberada y orden archivada.', orderClosed: true });
-  } catch (error) { 
-    res.status(500).json({ message: 'Error al cerrar mesa', error: error.message }); 
+  } catch (error) {
+    res.status(500).json({ message: 'Error al cerrar mesa', error: error.message });
   }
 };
 
@@ -342,12 +349,12 @@ export const closeAccount = async (req, res) => {
     }
 
     const items = await OrderItem.findAll({ where: { orderId, cuenta: cuentaName, status: 'ACTIVE' } });
-    
+
     for (const item of items) {
       let notes = [];
-      try { notes = JSON.parse(item.notes || '[]'); } catch(e){}
+      try { notes = JSON.parse(item.notes || '[]'); } catch (e) {}
       if (!Array.isArray(notes)) notes = [notes];
-      
+
       if (!notes.some(n => n && n._isReleased)) {
         notes.push({ _isReleased: true });
         await item.update({ notes: JSON.stringify(notes) });
@@ -395,24 +402,24 @@ export const getActiveOrders = async (req, res) => {
   try {
     const activeOrders = await Order.findAll({
       where: { status: ['OPEN', 'PAID'] },
-      include: [ 
+      include: [
         { model: Table, as: 'table', attributes: ['id', 'number', 'zone'] },
-        { 
-          model: OrderItem, 
-          as: 'items', 
+        {
+          model: OrderItem,
+          as: 'items',
           where: { status: 'ACTIVE' },
           required: false,
-          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }] 
-        } 
+          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }]
+        }
       ]
     });
 
     const validOrders = [];
     for (const order of activeOrders) {
       if (order.orderType === 'LLEVAR' && (!order.items || order.items.length === 0)) {
-        if (!order.createdBy) continue; 
+        if (!order.createdBy) continue;
       }
-      
+
       const plainOrder = order.toJSON();
       if (plainOrder.items) {
         plainOrder.items = plainOrder.items.map(extractPromoMeta).filter(i => !i._isReleased);
@@ -421,10 +428,10 @@ export const getActiveOrders = async (req, res) => {
       }
       validOrders.push(plainOrder);
     }
-    
+
     res.json(validOrders);
-  } catch (error) { 
-    res.status(500).json({ message: 'Error al listar órdenes', error: error.message }); 
+  } catch (error) {
+    res.status(500).json({ message: 'Error al listar órdenes', error: error.message });
   }
 };
 
@@ -435,7 +442,7 @@ export const moveItemAccount = async (req, res) => {
   try {
     const { itemId } = req.params;
     const { targetCuenta, qtyToMove, revokeMovedItemPromo = false, revokePromos = [] } = req.body;
-    
+
     const item = await OrderItem.findByPk(itemId, {
       include: [{ model: Product, as: 'product', attributes: ['basePrice'] }]
     });
@@ -443,17 +450,19 @@ export const moveItemAccount = async (req, res) => {
 
     const sourceCuenta = item.cuenta || 'General';
     const safeQtyToMove = Math.min(item.quantity, Number(qtyToMove || item.quantity));
-    
+
     let moveNotes = [];
-    try { moveNotes = JSON.parse(item.notes || '[]'); } catch(e){}
+    try { moveNotes = JSON.parse(item.notes || '[]'); } catch (e) {}
     if (!Array.isArray(moveNotes)) moveNotes = [moveNotes];
-    
+
     let metaObj = null;
     const metaIdx = moveNotes.findIndex(n => n && n._isPromoMeta);
     if (metaIdx >= 0) { metaObj = moveNotes.splice(metaIdx, 1)[0]; }
-    
+
     const isAutoPromo = revokeMovedItemPromo ? false : (metaObj ? metaObj.isAutoPromo : false);
     const promoLabel = revokeMovedItemPromo ? null : (metaObj ? metaObj.promoLabel : null);
+    const promoId = revokeMovedItemPromo ? null : (metaObj ? (metaObj.promoId || null) : null);
+    const promoType = revokeMovedItemPromo ? null : (metaObj ? (metaObj.promoType || null) : null);
     const originalUnitPrice = Number(item.subtotal) / item.quantity;
     const movedUnitPrice = revokeMovedItemPromo
       ? Number(metaObj?.precioOriginal || item.product?.basePrice || originalUnitPrice)
@@ -497,11 +506,13 @@ export const moveItemAccount = async (req, res) => {
       _isPromoMeta: true,
       isAutoPromo: isAutoPromo,
       promoLabel: promoLabel,
+      promoId: promoId,
+      promoType: promoType,
       precioOriginal: revokeMovedItemPromo ? null : (metaObj?.precioOriginal || null),
       isTransferred: true,
       transfers: mergeTransferArrays([], movedTransfers)
     };
-    
+
     const existingItems = await OrderItem.findAll({
       where: { orderId: item.orderId, productId: item.productId, cuenta: targetCuenta, kitchenStatus: item.kitchenStatus, isTakeaway: item.isTakeaway, status: 'ACTIVE' }
     });
@@ -509,11 +520,12 @@ export const moveItemAccount = async (req, res) => {
     const existingItem = existingItems.find(i => {
       if ((Number(i.subtotal) / i.quantity) !== movedUnitPrice) return false;
       let eNotes = [];
-      try { eNotes = JSON.parse(i.notes || '[]'); } catch(e){}
+      try { eNotes = JSON.parse(i.notes || '[]'); } catch (e) {}
       const eMeta = eNotes.find(n => n && n._isPromoMeta);
       const eIsPromo = eMeta ? eMeta.isAutoPromo : false;
       const eLabel = eMeta ? eMeta.promoLabel : null;
-      return eIsPromo === isAutoPromo && eLabel === promoLabel;
+      const ePromoId = eMeta ? (eMeta.promoId || null) : null;
+      return eIsPromo === isAutoPromo && eLabel === promoLabel && String(ePromoId || '') === String(promoId || '');
     });
 
     const notesToMove = moveNotes.slice(0, safeQtyToMove);
@@ -521,16 +533,16 @@ export const moveItemAccount = async (req, res) => {
 
     if (metaObj || remainingTransfers.length > 0) {
       remainingNotes.push({
-        ...(metaObj || { _isPromoMeta: true, isAutoPromo: false, promoLabel: null, precioOriginal: null }),
+        ...(metaObj || { _isPromoMeta: true, isAutoPromo: false, promoLabel: null, promoId: null, promoType: null, precioOriginal: null }),
         transfers: remainingTransfers
       });
     }
-    
+
     if (existingItem && existingItem.id !== item.id) {
       let existingNotes = [];
-      try { existingNotes = JSON.parse(existingItem.notes || '[]'); } catch(e){}
+      try { existingNotes = JSON.parse(existingItem.notes || '[]'); } catch (e) {}
       if (!Array.isArray(existingNotes)) existingNotes = [existingNotes];
-      
+
       let existingMeta = null;
       const eMetaIdx = existingNotes.findIndex(n => n && n._isPromoMeta);
       if (eMetaIdx >= 0) existingMeta = existingNotes.splice(eMetaIdx, 1)[0];
@@ -540,11 +552,11 @@ export const moveItemAccount = async (req, res) => {
         transfers: mergeTransferArrays(existingMeta?.transfers || [], movedMetaObj.transfers)
       };
       notesToMove.push(mergedMetaForExisting);
-      
-      await existingItem.update({ 
-        quantity: existingItem.quantity + safeQtyToMove, 
-        subtotal: Number(existingItem.subtotal) + (movedUnitPrice * safeQtyToMove), 
-        notes: JSON.stringify([...existingNotes, ...notesToMove]) 
+
+      await existingItem.update({
+        quantity: existingItem.quantity + safeQtyToMove,
+        subtotal: Number(existingItem.subtotal) + (movedUnitPrice * safeQtyToMove),
+        notes: JSON.stringify([...existingNotes, ...notesToMove])
       });
       if (safeQtyToMove >= item.quantity) {
         await item.destroy();
@@ -591,7 +603,7 @@ export const moveItemAccount = async (req, res) => {
         if (!ghostItem || ghostItem.status !== 'ACTIVE') continue;
 
         let gNotes = [];
-        try { gNotes = JSON.parse(ghostItem.notes || '[]'); } catch(e){}
+        try { gNotes = JSON.parse(ghostItem.notes || '[]'); } catch (e) {}
         if (!Array.isArray(gNotes)) gNotes = [gNotes];
 
         let gMeta = null;
@@ -606,6 +618,8 @@ export const moveItemAccount = async (req, res) => {
           _isPromoMeta: true,
           isAutoPromo: false,
           promoLabel: null,
+          promoId: null,
+          promoType: null,
           precioOriginal: null,
           isTransferred: true,
           transfers: gMeta?.transfers || []
@@ -650,7 +664,7 @@ export const moveItemAccount = async (req, res) => {
 
     const newOrderTotal = allItems.reduce((sum, i) => sum + Number(i.subtotal), 0);
     await Order.update({ totalAmount: newOrderTotal }, { where: { id: item.orderId } });
-    
+
     getIO().emit('pos:update');
     const cleanItems = allItems.map(extractPromoMeta).filter(i => !i._isReleased);
     res.json({ message: 'Producto movido y agrupado con éxito', orderItems: cleanItems });
@@ -696,7 +710,7 @@ export const splitDeliverItem = async (req, res) => {
   try {
     const { itemId } = req.params;
     const { qtyToDeliver } = req.body;
-    
+
     const item = await OrderItem.findByPk(itemId);
     if (!item) return res.status(404).json({ message: 'Producto no encontrado' });
 
@@ -719,11 +733,11 @@ export const splitDeliverItem = async (req, res) => {
       await item.update({ kitchenStatus: 'DELIVERED' });
     } else {
       const unitPrice = Number(item.subtotal) / item.quantity;
-      
+
       let moveNotes = [];
-      try { moveNotes = JSON.parse(item.notes || '[]'); } catch(e){}
+      try { moveNotes = JSON.parse(item.notes || '[]'); } catch (e) {}
       if (!Array.isArray(moveNotes)) moveNotes = [moveNotes];
-      
+
       let metaObj = null;
       const metaIdx = moveNotes.findIndex(n => n && n._isPromoMeta);
       if (metaIdx >= 0) { metaObj = moveNotes.splice(metaIdx, 1)[0]; }
@@ -749,22 +763,22 @@ export const splitDeliverItem = async (req, res) => {
         remainingNotes.push({ ...metaObj, transfers: remTransfers });
       }
 
-      await item.update({ 
-        quantity: item.quantity - safeQty, 
-        subtotal: unitPrice * (item.quantity - safeQty), 
-        notes: JSON.stringify(remainingNotes) 
+      await item.update({
+        quantity: item.quantity - safeQty,
+        subtotal: unitPrice * (item.quantity - safeQty),
+        notes: JSON.stringify(remainingNotes)
       });
 
-      await OrderItem.create({ 
-        orderId: item.orderId, 
-        productId: item.productId, 
-        quantity: safeQty, 
-        subtotal: unitPrice * safeQty, 
-        cuenta: item.cuenta, 
-        notes: JSON.stringify(deliveredNotes), 
+      await OrderItem.create({
+        orderId: item.orderId,
+        productId: item.productId,
+        quantity: safeQty,
+        subtotal: unitPrice * safeQty,
+        cuenta: item.cuenta,
+        notes: JSON.stringify(deliveredNotes),
         kitchenStatus: 'DELIVERED',
-        isTakeaway: item.isTakeaway, 
-        status: 'ACTIVE' 
+        isTakeaway: item.isTakeaway,
+        status: 'ACTIVE'
       });
     }
 
@@ -788,7 +802,7 @@ export const splitDeliverItem = async (req, res) => {
 export const checkOrderStatus = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const { cuenta } = req.query; 
+    const { cuenta } = req.query;
     const order = await Order.findByPk(orderId);
     if (!order) return res.json({ status: 'DELETED' });
 
@@ -797,7 +811,7 @@ export const checkOrderStatus = async (req, res) => {
 
     let allOrderItems = [];
     if (targetCuenta) {
-      allOrderItems = await OrderItem.findAll({ 
+      allOrderItems = await OrderItem.findAll({
         where: { orderId },
         include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl'] }]
       });
@@ -877,11 +891,11 @@ export const checkOrderStatus = async (req, res) => {
         transferredToAccounts
       });
     }
-    
+
     let accountStatus = order.orderType === 'LLEVAR' ? order.status : 'OPEN';
-    let clientItems = []; 
-    
-    const isAccountInPaidColumn = order.paidAccounts && Array.isArray(order.paidAccounts) && 
+    let clientItems = [];
+
+    const isAccountInPaidColumn = order.paidAccounts && Array.isArray(order.paidAccounts) &&
       order.paidAccounts.some(acc => acc === targetCuenta || cleanAccountBase(acc) === targetBase);
 
     if (targetCuenta) {
@@ -912,7 +926,7 @@ export const checkOrderStatus = async (req, res) => {
         accountStatus = 'PAID';
       }
     }
-    
+
     res.json({
       status: order.status,
       accountStatus,

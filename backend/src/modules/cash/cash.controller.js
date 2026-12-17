@@ -8,7 +8,7 @@ import Product from '../menu/Product.model.js';
 import PasteleriaOrder from '../pasteleria/PasteleriaOrder.model.js';
 import User from '../users/User.model.js';
 import { getIO } from '../../config/socket.js';
-import { Op } from 'sequelize';
+import { Op, fn, col, where } from 'sequelize';
 
 // =========================================================================
 // 🌐 UTILIDAD: FECHA LOCAL ESTRICTA (CHIAPAS / CDMX)
@@ -28,21 +28,44 @@ const emitSocketSafe = (event, payload) => {
 
 export const getTransactions = async (req, res) => {
   try {
-    const { date, startDate, endDate, type, source } = req.query; 
+    const { date, startDate, endDate, type, source, referenceId } = req.query;
     let whereClause = {};
 
-    // 🔥 BLINDAJE ZONA HORARIA: Forzamos el límite a las 00:00 y 23:59:59 con el offset -06:00
-    if (startDate && endDate) {
+    const cleanRef = referenceId
+      ? String(referenceId).trim().toLowerCase().replace(/'/g, '-')
+      : '';
+
+    if (cleanRef) {
+      // BÚSQUEDA HISTÓRICA GLOBAL (PED-..., MIX-..., CAF-..., PAS-..., MOS-...)
+      const isPosPrefixed = /^(caf|pas|mix|mos)-/i.test(cleanRef);
+      const coreToken = isPosPrefixed
+        ? cleanRef.replace(/^(caf|pas|mix|mos)-/i, '')
+        : cleanRef;
+
+      const orConditions = [
+        where(fn('LOWER', col('Transaction.referenceId')), { [Op.like]: `%${cleanRef}%` }),
+        where(fn('LOWER', col('Transaction.folio')), { [Op.like]: `%${cleanRef}%` }),
+        where(fn('LOWER', col('Transaction.description')), { [Op.like]: `%${cleanRef}%` }),
+      ];
+
+      if (isPosPrefixed && coreToken.length >= 4) {
+        orConditions.push(
+          where(fn('LOWER', col('Transaction.referenceId')), { [Op.like]: `${coreToken}%` }),
+          where(fn('LOWER', col('Transaction.folio')), { [Op.like]: `%${coreToken}%` }),
+          where(fn('LOWER', col('Transaction.description')), { [Op.like]: `%${coreToken}%` })
+        );
+      }
+
+      whereClause[Op.or] = orConditions;
+    } else if (startDate && endDate) {
       const start = new Date(`${startDate}T00:00:00.000-06:00`);
       const end = new Date(`${endDate}T23:59:59.999-06:00`);
       whereClause.createdAt = { [Op.between]: [start, end] };
-    } 
-    else if (date) {
+    } else if (date) {
       const start = new Date(`${date}T00:00:00.000-06:00`);
       const end = new Date(`${date}T23:59:59.999-06:00`);
       whereClause.createdAt = { [Op.between]: [start, end] };
-    } 
-    else {
+    } else {
       const localNow = getLocalNow();
       const todayStr = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
       const start = new Date(`${todayStr}T00:00:00.000-06:00`);
@@ -52,7 +75,7 @@ export const getTransactions = async (req, res) => {
     if (type) {
       whereClause.type = type;
     }
-    
+
     if (source) {
       whereClause.source = source;
     }
@@ -66,7 +89,6 @@ export const getTransactions = async (req, res) => {
       order: [['createdAt', 'DESC']]
     });
 
-    // 🔥 ENRIQUECIMIENTO DE DATOS: Cruzamos órdenes de POS y Pedidos de Pastelería
     const posOrderIds = [
       ...new Set(
         transactions
@@ -97,7 +119,7 @@ export const getTransactions = async (req, res) => {
                   {
                     model: Product,
                     as: 'product',
-                    attributes: ['id', 'name', 'departamento', 'basePrice'],
+                    attributes: ['id', 'name', 'sku', 'departamento', 'basePrice'],
                     required: false
                   }
                 ]

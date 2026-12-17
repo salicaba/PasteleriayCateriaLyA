@@ -7,6 +7,9 @@ import toast from 'react-hot-toast';
 export const useCashController = (user) => {
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchingHistory, setSearchingHistory] = useState(false);
+  const [historicalQuery, setHistoricalQuery] = useState('');
+
   const [selectedDate, setSelectedDate] = useState(() => {
     const today = new Date();
     const year = today.getFullYear();
@@ -17,41 +20,65 @@ export const useCashController = (user) => {
 
   const [confirmModal, setConfirmModal] = useState({
     isOpen: false,
-    actionType: null, 
+    actionType: null,
     transactionId: null,
     title: '',
     message: ''
   });
 
   const syncTimerRef = useRef(null);
+  const hasLoadedOnceRef = useRef(false);
 
-  const fetchTransactions = useCallback(async (date, silent = false) => {
-    if (!silent) setLoading(true);
+  const fetchTransactions = useCallback(async ({ date, referenceId = '', silent = false } = {}) => {
+    const isHistorical = Boolean(referenceId && String(referenceId).trim());
+
+    if (!silent) {
+      if (isHistorical || hasLoadedOnceRef.current) {
+        setSearchingHistory(true);
+      } else {
+        setLoading(true);
+      }
+    }
+
     try {
-      const response = await api.get('/cash', {
-        params: { date, type: 'INCOME', _t: Date.now() }
-      });
+      const params = isHistorical
+        ? { referenceId: String(referenceId).trim(), type: 'INCOME', _t: Date.now() }
+        : { date, type: 'INCOME', _t: Date.now() };
+
+      const response = await api.get('/cash', { params });
       setTransactions(response.data || []);
+      hasLoadedOnceRef.current = true;
       toast.dismiss('fetch-cash-error');
     } catch (error) {
       if (!silent) {
         toast.error('Error al cargar los movimientos de caja', { id: 'fetch-cash-error' });
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) {
+        setLoading(false);
+        setSearchingHistory(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchTransactions(selectedDate);
-  }, [selectedDate, fetchTransactions]);
+    fetchTransactions({
+      date: selectedDate,
+      referenceId: historicalQuery,
+      silent: false
+    });
+  }, [selectedDate, historicalQuery, fetchTransactions]);
 
-  // 🔥 Sincronización en tiempo real para Cafetería, Pastelería (anticipos/abonos/reembolsos/cancelaciones) y Caja
+  // Sincronización en tiempo real (respeta si estás viendo un día o el historial de un PED-...)
   useEffect(() => {
     const scheduleSilentRefresh = () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       syncTimerRef.current = setTimeout(() => {
-        fetchTransactions(selectedDate, true);
+        fetchTransactions({
+          date: selectedDate,
+          referenceId: historicalQuery,
+          silent: true
+        });
       }, 120);
     };
 
@@ -73,7 +100,11 @@ export const useCashController = (user) => {
       socket.off('cash:updated', scheduleSilentRefresh);
       socket.off('connect', scheduleSilentRefresh);
     };
-  }, [selectedDate, fetchTransactions]);
+  }, [selectedDate, historicalQuery, fetchTransactions]);
+
+  const clearHistoricalSearch = useCallback(() => {
+    setHistoricalQuery('');
+  }, []);
 
   const requestCancelTransaction = (id) => {
     if (user?.role !== 'Administrador') {
@@ -111,7 +142,7 @@ export const useCashController = (user) => {
     const { actionType, transactionId } = confirmModal;
     if (!transactionId) return;
 
-    closeConfirmModal(); 
+    closeConfirmModal();
 
     try {
       if (actionType === 'CANCEL') {
@@ -121,7 +152,7 @@ export const useCashController = (user) => {
         await api.post(`/cash/${transactionId}/restore`);
         toast.success('Movimiento restaurado exitosamente');
       }
-      fetchTransactions(selectedDate, true);
+      fetchTransactions({ date: selectedDate, referenceId: historicalQuery, silent: true });
     } catch (error) {
       toast.error(error.response?.data?.message || `Error al ${actionType === 'CANCEL' ? 'anular' : 'restaurar'} transacción`);
     }
@@ -130,10 +161,9 @@ export const useCashController = (user) => {
   const resumen = transactions.reduce((acc, tx) => {
     const val = parseFloat(tx.amount) || 0;
 
-    // 1. EXTRAER ANULACIONES PARCIALES OCULTAS EN LA DESCRIPCIÓN
     let anuladoParcial = 0;
     const partes = (tx.description || '').split(' | ');
-    
+
     for (let i = 1; i < partes.length; i++) {
       const mod = partes[i];
       if (mod.includes('-$')) {
@@ -144,7 +174,6 @@ export const useCashController = (user) => {
       }
     }
 
-    // 2. SUMAR AL RESUMEN
     let dineroAnulado = anuladoParcial;
 
     if (tx.status === 'CANCELLED') {
@@ -154,14 +183,13 @@ export const useCashController = (user) => {
         dineroAnulado += Math.abs(val);
       }
 
-      // 3. Afectamos la caja general (Los ingresos netos)
       if (tx.type === 'INCOME') {
         acc.total += val;
         if (tx.source === 'CAFETERIA') acc.cafeteria += val;
         if (tx.source === 'PASTELERIA') acc.pasteleria += val;
       }
     }
-    
+
     acc.anulados += dineroAnulado;
     return acc;
   }, { total: 0, cafeteria: 0, pasteleria: 0, anulados: 0 });
@@ -169,11 +197,15 @@ export const useCashController = (user) => {
   return {
     transactions,
     loading,
+    searchingHistory,
+    historicalQuery,
+    setHistoricalQuery,
+    clearHistoricalSearch,
     selectedDate,
     setSelectedDate,
     resumen,
-    handleCancelTransaction: requestCancelTransaction, 
-    handleRestoreTransaction: requestRestoreTransaction, 
+    handleCancelTransaction: requestCancelTransaction,
+    handleRestoreTransaction: requestRestoreTransaction,
     confirmModal,
     closeConfirmModal,
     executeConfirmAction

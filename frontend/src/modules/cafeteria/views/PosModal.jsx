@@ -1175,10 +1175,10 @@ export const PosModal = ({
                   <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-800/60 lya:bg-lya-bg border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex flex-col">
                     <div className="flex items-center gap-2 font-black text-xs text-gray-900 dark:text-white lya:text-lya-text mb-1.5">
                       <span className="w-6 h-6 rounded-lg bg-violet-500 text-white flex items-center justify-center text-[11px] shrink-0">3</span>
-                      <span>Estrictamente por Cuenta y Ronda</span>
+                      <span>Estrictamente por Cuenta</span>
                     </div>
                     <p className="text-[11px] font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 leading-relaxed text-justify">
-                      Las promos de productos (2x1, 3x2, Combos o Regalos) se calculan <strong>únicamente dentro de la misma cuenta</strong> y antes de enviar la ronda a cocina. Productos en cuentas separadas no se suman entre sí.
+                      Las promos de productos (2x1, 3x2, Combos o Regalos) se calculan <strong>dentro de la misma cuenta mientras siga sin pagar</strong>, incluso si se agregan en varias rondas a cocina. Productos en cuentas separadas no se suman entre sí.
                     </p>
                   </div>
 

@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { Grid, ShoppingBag, Plus, Store, Loader2, AlertCircle, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import client from '../../../api/client';
-import { socket } from '../../../api/socket'; 
+import { socket } from '../../../api/socket';
+import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 
 import { useMesasController } from '../controllers/useMesasController';
 import { MesaCard } from './MesaCard';
@@ -16,20 +17,26 @@ import { CancelOrderModal } from './modals/CancelOrderModal';
 import { PapeleraModal } from './modals/PapeleraModal';
 import { VentasHoyModal } from './modals/VentasHoyModal';
 
+const normalizeScanCode = (str) =>
+  String(str || '').trim().toUpperCase().replace(/'/g, '-');
+
+const isTicketBarcode = (str) =>
+  /^(MIX|CAF|PAS|MOS|PED)-[A-Z0-9]{4,}$/.test(normalizeScanCode(str));
+
 export const MesasPage = () => {
-  const { 
-    mesasSalon, mesasLlevar, isLoading, 
+  const {
+    mesasSalon, mesasLlevar, isLoading,
     handleLiberarMesa, handleUpdateTotal, handleUnirMesas, handlePagoParcial,
     nuevoPedidoVitrina, nuevoPedidoLlevar, handleRestoreOrder, handleRestoreItem,
     handleCancelOrder,
-    dailySummary,     // 👈 Resumen diario unificado desde el hook
-    fetchSummary      // 👈 Función de recarga sincronizada
+    dailySummary,
+    fetchSummary
   } = useMesasController();
 
   const [selectedMesa, setSelectedMesa] = useState(null);
   const [showLlevarModal, setShowLlevarModal] = useState(false);
-  const [activeTab, setActiveTab] = useState('salon'); 
-  
+  const [activeTab, setActiveTab] = useState('salon');
+
   const [orderToCancel, setOrderToCancel] = useState(null);
   const [isCanceling, setIsCanceling] = useState(false);
 
@@ -37,11 +44,9 @@ export const MesasPage = () => {
   const [restoringOrderId, setRestoringOrderId] = useState(null);
   const [restoringItemId, setRestoringItemId] = useState(null);
 
-  // 🚀 ESTADOS DEL CONTROL GRANULAR (MESAS APAGADAS)
   const [disabledQrs, setDisabledQrs] = useState([]);
   const [globalQrActive, setGlobalQrActive] = useState(true);
 
-  // --- SISTEMA DE NOTIFICACIONES NEO-BENTO NATIVO ---
   const [toastMessage, setToastMessage] = useState(null);
   const [toastType, setToastType] = useState('success');
 
@@ -53,11 +58,11 @@ export const MesasPage = () => {
 
   const [showPapelera, setShowPapelera] = useState(false);
   const [showVendidos, setShowVendidos] = useState(false);
+  const [vendidosSearchCode, setVendidosSearchCode] = useState('');
 
   const wasActiveIdRef = useRef(null);
   const isClosingPosRef = useRef(false);
 
-  // 🚀 CEREBRO DE ESTADO GRANULAR PARA EL MESERO
   useEffect(() => {
     const fetchConfig = async () => {
       try {
@@ -73,7 +78,7 @@ export const MesasPage = () => {
         console.error("Error al obtener config granular", error);
       }
     };
-    
+
     fetchConfig();
 
     const handleConfigUpdate = (updates) => {
@@ -90,22 +95,21 @@ export const MesasPage = () => {
 
     socket.on('config:update', handleConfigUpdate);
     socket.on('qr:status_changed', (status) => setGlobalQrActive(status));
-    
+
     return () => {
       socket.off('config:update', handleConfigUpdate);
       socket.off('qr:status_changed');
     };
   }, []);
 
-  // 🔥 AUTO-ACTUALIZADOR DE MESA (Escudo contra cierres forzosos)
   useEffect(() => {
     if (selectedMesa && !isLoading) {
       if (isClosingPosRef.current) return;
 
       const todasLasMesas = [...mesasSalon, ...mesasLlevar];
-      
-      const mesaActualizada = todasLasMesas.find(m => 
-        m.id === selectedMesa.id || 
+
+      const mesaActualizada = todasLasMesas.find(m =>
+        m.id === selectedMesa.id ||
         (m.orderId && selectedMesa.orderId && m.orderId === selectedMesa.orderId)
       );
 
@@ -124,14 +128,12 @@ export const MesasPage = () => {
     }
   }, [mesasSalon, mesasLlevar, selectedMesa, isLoading]);
 
-  // 🔥 Filtramos solo ingresos activos (excluyendo los anulados en $0.00)
   const ingresosTotales = useMemo(() => {
     return (dailySummary.transactions || []).filter(
       t => t.type === 'INCOME' && t.status !== 'CANCELLED' && Number(t.amount) !== 0
     );
   }, [dailySummary.transactions]);
 
-  // 🔥 Conteo unificado de ventas (un ticket mixto CAF+PAS cuenta como 1 sola venta, no 2)
   const ventasUnificadasCount = useMemo(() => {
     const uniqueKeys = new Set();
     ingresosTotales.forEach(tx => {
@@ -145,12 +147,69 @@ export const MesasPage = () => {
     return uniqueKeys.size;
   }, [ingresosTotales]);
 
+  // ESCÁNER DE TICKETS EN MAPA DE MESAS (abre Vendidos Hoy filtrado o cuenta abierta)
+  const isTicketScannerEnabled =
+    !isLoading &&
+    !selectedMesa &&
+    !showLlevarModal &&
+    !orderToCancel &&
+    !showPapelera &&
+    !showVendidos;
+
+  useBarcodeScanner({
+    enabled: isTicketScannerEnabled,
+    onScan: (scannedCode) => {
+      const cleanCode = normalizeScanCode(scannedCode);
+      if (!isTicketBarcode(cleanCode)) return;
+
+      const coreCode = cleanCode.replace(/^(MIX|CAF|PAS|MOS)-/, '');
+      const lowerFull = cleanCode.toLowerCase();
+      const lowerCore = coreCode.toLowerCase();
+
+      // 1. Buscar primero en cobros de hoy (Vendidos Hoy)
+      const existsInTodaySales = ingresosTotales.some((tx) => {
+        const ref = String(tx.referenceId || '').toLowerCase();
+        const folio = String(tx.folio || '').toLowerCase();
+        const desc = String(tx.description || '').toLowerCase();
+        return (
+          ref.includes(lowerFull) ||
+          folio.includes(lowerFull) ||
+          desc.includes(lowerFull) ||
+          (lowerCore.length >= 4 && (ref.includes(lowerCore) || folio.includes(lowerCore) || desc.includes(lowerCore)))
+        );
+      });
+
+      if (existsInTodaySales) {
+        setVendidosSearchCode(cleanCode);
+        setShowVendidos(true);
+        return;
+      }
+
+      // 2. Respaldo: si sigue siendo una mesa/llevar abierta (ej. pago parcial de una cuenta)
+      const todasAbiertas = [...mesasSalon, ...mesasLlevar];
+      const openMatch = todasAbiertas.find((m) =>
+        m.orderId && String(m.orderId).toLowerCase().startsWith(lowerCore)
+      );
+
+      if (openMatch) {
+        setSelectedMesa(openMatch);
+        showToast(`Cuenta abierta encontrada (${cleanCode})`, 'success');
+        return;
+      }
+
+      showToast(
+        `${cleanCode} no está en ventas de hoy. Escanéalo en Caja para ver fechas anteriores.`,
+        'warning'
+      );
+    },
+  });
+
   const onRestoreOrder = async (orderId) => {
     setRestoringOrderId(orderId);
     try {
       await handleRestoreOrder(orderId);
-      showToast('Cuenta restaurada con éxito', 'success'); 
-      fetchSummary(); 
+      showToast('Cuenta restaurada con éxito', 'success');
+      fetchSummary();
     } catch (error) {
       showToast(error.response?.data?.message || 'Error al restaurar la cuenta', 'error');
     } finally {
@@ -162,8 +221,8 @@ export const MesasPage = () => {
     setRestoringItemId(itemId);
     try {
       await handleRestoreItem(orderId, itemId);
-      showToast('Producto restaurado con éxito', 'success'); 
-      fetchSummary(); 
+      showToast('Producto restaurado con éxito', 'success');
+      fetchSummary();
     } catch (error) {
       showToast(error.response?.data?.message || 'Error al restaurar producto', 'error');
     } finally {
@@ -175,7 +234,7 @@ export const MesasPage = () => {
     setIsCreatingMostrador(true);
     try {
       const mesaVitrina = await nuevoPedidoVitrina();
-      if(mesaVitrina) {
+      if (mesaVitrina) {
         setSelectedMesa(mesaVitrina);
         showToast('Cuenta de mostrador abierta', 'success');
       }
@@ -185,16 +244,16 @@ export const MesasPage = () => {
   };
 
   const confirmCancelOrder = async (orderId) => {
-    setIsCanceling(true); 
+    setIsCanceling(true);
     try {
       await handleCancelOrder(orderId, 'Cuenta cancelada desde POS');
-      showToast('Cuenta eliminada correctamente', 'success'); 
+      showToast('Cuenta eliminada correctamente', 'success');
     } catch (error) {
       showToast(error.response?.data?.message || 'Error al cancelar', 'error');
     } finally {
-      setIsCanceling(false); 
-      setOrderToCancel(null); 
-      fetchSummary(); 
+      setIsCanceling(false);
+      setOrderToCancel(null);
+      fetchSummary();
     }
   };
 
@@ -222,42 +281,42 @@ export const MesasPage = () => {
   const isLlevarPaused = !globalQrActive || disabledQrs.includes('llevar');
 
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
       className="h-full w-full flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300"
     >
-      
+
       <AnimatePresence>
         {toastMessage && (
           <div className="fixed top-8 left-0 right-0 z-[9999] flex justify-center pointer-events-none px-4">
-            <motion.div 
-              initial={{ opacity: 0, y: -50, scale: 0.9 }} 
-              animate={{ opacity: 1, y: 0, scale: 1 }} 
+            <motion.div
+              initial={{ opacity: 0, y: -50, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9, y: -20 }}
               className={`bg-white dark:bg-gray-900 lya:bg-lya-surface text-gray-800 dark:text-white lya:text-lya-text px-6 py-4 rounded-full shadow-2xl flex items-center justify-center gap-3 font-bold border pointer-events-auto transition-colors max-w-md w-full sm:w-auto ${
-                toastType === 'error' ? 'border-red-100 dark:border-red-900/30 lya:border-red-500/30' : 
+                toastType === 'error' ? 'border-red-100 dark:border-red-900/30 lya:border-red-500/30' :
                 toastType === 'warning' ? 'border-amber-100 dark:border-amber-900/30 lya:border-amber-500/30' :
                 'border-emerald-100 dark:border-emerald-900/30 lya:border-lya-primary/30'
               }`}
             >
               <div className={`p-1.5 rounded-full shrink-0 ${
-                toastType === 'error' ? 'bg-red-100 dark:bg-red-500/20 text-red-500' : 
+                toastType === 'error' ? 'bg-red-100 dark:bg-red-500/20 text-red-500' :
                 toastType === 'warning' ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-500 lya:text-amber-400' :
                 'bg-emerald-100 dark:bg-emerald-500/20 lya:bg-lya-primary/20 text-emerald-500 lya:text-lya-primary'
               }`}>
                 {toastType === 'error' ? <AlertCircle size={20} /> : toastType === 'warning' ? <AlertTriangle size={20} /> : <CheckCircle2 size={20} />}
               </div>
               <div className="flex flex-col items-center justify-center text-center w-full">
-                  <span className="text-sm leading-tight text-center">{toastMessage}</span>
+                <span className="text-sm leading-tight text-center">{toastMessage}</span>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      <MesasHeader 
+      <MesasHeader
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         handleCreateMostrador={handleCreateMostrador}
@@ -281,7 +340,7 @@ export const MesasPage = () => {
                 <Grid className="text-gray-400" size={20} />
                 <h3 className="text-lg font-bold text-gray-800 dark:text-gray-200 lya:text-lya-text">Mesas del Salón</h3>
               </div>
-              
+
               {mesasSalon.length === 0 ? (
                 <div className="bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 rounded-[2.5rem] p-8 flex flex-col items-center justify-center text-gray-400 shadow-sm mt-2">
                   <Store size={48} className="mb-3 opacity-50 text-gray-300 dark:text-gray-600 lya:text-lya-text/40" strokeWidth={1.5} />
@@ -293,11 +352,11 @@ export const MesasPage = () => {
                     const isQrPaused = !globalQrActive || disabledQrs.includes(`mesa-${mesa.numero}`);
 
                     return (
-                      <MesaCard 
-                        key={mesa.id} 
-                        mesa={mesa} 
-                        onClick={() => setSelectedMesa(mesa)} 
-                        isQrPaused={isQrPaused} 
+                      <MesaCard
+                        key={mesa.id}
+                        mesa={mesa}
+                        onClick={() => setSelectedMesa(mesa)}
+                        isQrPaused={isQrPaused}
                       />
                     );
                   })}
@@ -318,13 +377,13 @@ export const MesasPage = () => {
                     </span>
                   )}
                 </div>
-                
-                <motion.button 
+
+                <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={() => setShowLlevarModal(true)}
                   className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold uppercase transition-transform shadow-sm outline-none select-none bg-gray-900 dark:bg-white lya:bg-lya-secondary text-white dark:text-gray-900 lya:text-lya-surface active:scale-95 md:hover:shadow-md"
                 >
-                  <Plus size={14} className="pointer-events-none"/> 
+                  <Plus size={14} className="pointer-events-none" />
                   <span className="pointer-events-none">Nueva Cuenta</span>
                 </motion.button>
               </div>
@@ -337,11 +396,11 @@ export const MesasPage = () => {
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
                   {mesasLlevar.map(pedido => (
-                    <MesaCard 
-                      key={pedido.id} 
-                      mesa={pedido} 
-                      onClick={() => setSelectedMesa(pedido)} 
-                      onCancel={() => setOrderToCancel(pedido)} 
+                    <MesaCard
+                      key={pedido.id}
+                      mesa={pedido}
+                      onClick={() => setSelectedMesa(pedido)}
+                      onCancel={() => setOrderToCancel(pedido)}
                       isQrPaused={isLlevarPaused}
                     />
                   ))}
@@ -355,9 +414,9 @@ export const MesasPage = () => {
       {typeof document !== 'undefined' && createPortal(
         <>
           {showLlevarModal && (
-            <NuevoPedidoLlevarModal 
+            <NuevoPedidoLlevarModal
               isOpen={showLlevarModal}
-              onClose={() => setShowLlevarModal(false)} 
+              onClose={() => setShowLlevarModal(false)}
               onSubmit={async (param1, param2) => {
                 let nombre = 'Cliente';
                 let tel = '';
@@ -369,19 +428,19 @@ export const MesasPage = () => {
                   tel = param2 || '';
                 }
                 const nuevaMesa = await nuevoPedidoLlevar(nombre, tel);
-                if(nuevaMesa) {
-                  setSelectedMesa(nuevaMesa); 
+                if (nuevaMesa) {
+                  setSelectedMesa(nuevaMesa);
                   showToast('Cuenta para llevar creada', 'success');
                 }
                 setShowLlevarModal(false);
-              }} 
+              }}
             />
           )}
 
           {selectedMesa && (
-            <PosModal 
+            <PosModal
               key={selectedMesa.id}
-              isOpen={!!selectedMesa} 
+              isOpen={!!selectedMesa}
               onClose={() => {
                 isClosingPosRef.current = false;
                 const closingId = selectedMesa.id;
@@ -390,24 +449,24 @@ export const MesasPage = () => {
               onClosingChange={(closing) => {
                 isClosingPosRef.current = closing;
               }}
-              mesa={selectedMesa} 
+              mesa={selectedMesa}
               todasLasMesas={mesasSalon}
-              onTableRelease={handleLiberarMesa} 
-              onUpdateTotal={handleUpdateTotal} 
-              onUnirMesas={handleUnirMesas} 
+              onTableRelease={handleLiberarMesa}
+              onUpdateTotal={handleUpdateTotal}
+              onUnirMesas={handleUnirMesas}
               onPagoParcial={handlePagoParcial}
-              showToast={showToast} 
+              showToast={showToast}
             />
           )}
 
-          <CancelOrderModal 
+          <CancelOrderModal
             orderToCancel={orderToCancel}
             isCanceling={isCanceling}
             onClose={() => setOrderToCancel(null)}
             onConfirm={confirmCancelOrder}
           />
 
-          <PapeleraModal 
+          <PapeleraModal
             isOpen={showPapelera}
             onClose={() => setShowPapelera(false)}
             dailySummary={dailySummary}
@@ -420,11 +479,15 @@ export const MesasPage = () => {
             restoringItemId={restoringItemId}
           />
 
-          <VentasHoyModal 
+          <VentasHoyModal
             isOpen={showVendidos}
-            onClose={() => setShowVendidos(false)}
+            onClose={() => {
+              setShowVendidos(false);
+              setVendidosSearchCode('');
+            }}
             ingresosTotales={ingresosTotales}
             vendidosOrders={dailySummary.vendidosOrders || []}
+            initialSearch={vendidosSearchCode}
           />
         </>,
         document.body

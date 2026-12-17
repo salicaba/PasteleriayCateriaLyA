@@ -6,14 +6,14 @@ import { getInitialTheme, getInitialSize, THEME_CLASSES, SIZES } from '../views/
 import { useClientCart } from './useClientCart';
 
 // ⏱️ CONFIGURACIÓN DE TIEMPOS DE SESIÓN
-const INACTIVITY_TIMEOUT_MS = 25 * 60 * 1000; 
-const CACHE_PURGE_TTL_MS = 12 * 60 * 60 * 1000; 
+const INACTIVITY_TIMEOUT_MS = 25 * 60 * 1000;
+const CACHE_PURGE_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function useClientMenuController({ clientData, type, tableId, tableNumber, onLogout, setActiveOrdersCount }) {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  
+
   const [activeCategory, setActiveCategory] = useState('todas');
   const [promoFiltro, setPromoFiltro] = useState(null);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -26,7 +26,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [addingToCartId, setAddingToCartId] = useState(null);
   const [notification, setNotification] = useState(null);
-  
+
   const [diagnosticError, setDiagnosticError] = useState(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -49,8 +49,8 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   const [globalQrActive, setGlobalQrActive] = useState(true);
   const [disabledQrs, setDisabledQrs] = useState([]);
 
-  const isServiceActive = globalQrActive && 
-    !(type === 'llevar' && disabledQrs.includes('llevar')) && 
+  const isServiceActive = globalQrActive &&
+    !(type === 'llevar' && disabledQrs.includes('llevar')) &&
     !(type === 'mesa' && disabledQrs.includes(`mesa-${tableNumber || tableId}`));
 
   const [internalIsConfirmed, setInternalIsConfirmed] = useState(() => {
@@ -79,12 +79,18 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     return saved ? JSON.parse(saved) : { items: [], total: 0 };
   });
 
+  // 🔥 ÍTEMS FÍSICOS YA CONFIRMADOS EN COCINA (para acumular promos entre rondas)
+  const confirmedPhysicalItems = useMemo(() => {
+    return (confirmedSnapshot?.items || []).filter(
+      i => !i.isVirtualDiscount && i.promoType !== 'TICKET_DISCOUNT' && i.status !== 'CANCELLED'
+    );
+  }, [confirmedSnapshot]);
+
   // 🔥 CÁLCULO EXACTO DE LA NOTA YA CONFIRMADA (Productos físicos, descuentos previos y total neto)
   const confirmedPhysicalSubtotal = useMemo(() => {
-    return (confirmedSnapshot?.items || [])
-      .filter(i => !i.isVirtualDiscount && i.promoType !== 'TICKET_DISCOUNT' && i.status !== 'CANCELLED')
+    return confirmedPhysicalItems
       .reduce((sum, i) => sum + ((Number(i.precioUnitario) || 0) * (i.qty || 1)), 0);
-  }, [confirmedSnapshot]);
+  }, [confirmedPhysicalItems]);
 
   const confirmedTicketDiscount = useMemo(() => {
     return (confirmedSnapshot?.items || [])
@@ -97,12 +103,17 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   }, [confirmedPhysicalSubtotal, confirmedTicketDiscount]);
 
   const confirmedItemsCount = useMemo(() => {
-    return (confirmedSnapshot?.items || [])
-      .filter(i => !i.isVirtualDiscount && i.promoType !== 'TICKET_DISCOUNT' && i.status !== 'CANCELLED')
+    return confirmedPhysicalItems
       .reduce((sum, i) => sum + (Number(i.qty) || 1), 0);
-  }, [confirmedSnapshot]);
+  }, [confirmedPhysicalItems]);
 
-  const cartUtils = useClientCart(triggerNotification, confirmedPhysicalSubtotal, confirmedTicketDiscount);
+  const cartUtils = useClientCart(
+    triggerNotification,
+    confirmedPhysicalSubtotal,
+    confirmedTicketDiscount,
+    confirmedPhysicalItems,
+    isOrderPaid
+  );
   const { cart, setCart, addToCart, totalCart } = cartUtils;
 
   useEffect(() => {
@@ -118,14 +129,14 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   // 🛡️ PURGADO DE CACHÉ VIEJA (12 Horas para basura de sesiones olvidadas)
   useEffect(() => {
     const lastAct = parseInt(localStorage.getItem('lya_client_last_activity'), 10);
-    if (lastAct && (Date.now() - lastAct > CACHE_PURGE_TTL_MS)) { 
+    if (lastAct && (Date.now() - lastAct > CACHE_PURGE_TTL_MS)) {
       handleLogout();
     } else {
       const now = Date.now();
       lastActivityRef.current = now;
       localStorage.setItem('lya_client_last_activity', now.toString());
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -143,7 +154,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   } else if (parsedNameData.includes(' - ')) {
     [displayName, displayPhone] = parsedNameData.split(' - ');
   }
-  
+
   displayName = displayName.trim();
   if (displayPhone) displayPhone = displayPhone.trim();
 
@@ -151,20 +162,20 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   useEffect(() => {
     const fetchInitialConfig = async () => {
       try {
-        const res = await client.get(`/settings?_t=${Date.now()}`); 
+        const res = await client.get(`/settings?_t=${Date.now()}`);
         const data = res.data;
         if (data.qr_service_active !== undefined) setGlobalQrActive(data.qr_service_active !== 'false' && data.qr_service_active !== false);
         if (data.disabled_qrs) {
           const parsed = typeof data.disabled_qrs === 'string' ? JSON.parse(data.disabled_qrs) : data.disabled_qrs;
           setDisabledQrs(Array.isArray(parsed) ? parsed : []);
         }
-      } catch(e) {
+      } catch (e) {
         console.error("Error obteniendo status local:", e);
       }
     };
 
     fetchInitialConfig();
-    
+
     const handleConfigUpdate = (updates) => {
       if (updates) {
         if (updates.qr_service_active !== undefined) setGlobalQrActive(updates.qr_service_active !== 'false' && updates.qr_service_active !== false);
@@ -177,7 +188,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
 
     socket.on('config:update', handleConfigUpdate);
     socket.on('qr:status_changed', (status) => setGlobalQrActive(status));
-    
+
     return () => {
       socket.off('config:update', handleConfigUpdate);
       socket.off('qr:status_changed');
@@ -193,22 +204,22 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   // 🔥 GUARDIÁN DE INACTIVIDAD INTELIGENTE (25 MINUTOS EN MENÚ SIN CONFIRMAR)
   useEffect(() => {
     const updateActivity = () => {
-      if (sessionExpired || finalizedStatus) return; 
+      if (sessionExpired || finalizedStatus) return;
       const now = Date.now();
       lastActivityRef.current = now;
       localStorage.setItem('lya_client_last_activity', now.toString());
     };
-    
+
     const events = ['touchstart', 'click', 'mousemove', 'scroll', 'keypress'];
     events.forEach(event => window.addEventListener(event, updateActivity, { passive: true }));
 
     const checkInactivity = () => {
-      if (isConfirmed || isOrderPaid || isSubmitting || finalizedStatus || sessionExpired) return; 
-      
+      if (isConfirmed || isOrderPaid || isSubmitting || finalizedStatus || sessionExpired) return;
+
       const now = Date.now();
       const elapsed = now - lastActivityRef.current;
 
-      if (elapsed > INACTIVITY_TIMEOUT_MS) { 
+      if (elapsed > INACTIVITY_TIMEOUT_MS) {
         const hasConfirmedOrders = (confirmedSnapshot?.items?.length || 0) > 0 || (transferredItems?.length || 0) > 0 || Boolean(activeOrderId);
 
         if (hasConfirmedOrders) {
@@ -243,16 +254,16 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
       events.forEach(event => window.removeEventListener(event, updateActivity));
     };
   }, [
-    isConfirmed, 
-    isOrderPaid, 
-    isSubmitting, 
-    finalizedStatus, 
-    sessionExpired, 
-    confirmedSnapshot?.items?.length, 
+    isConfirmed,
+    isOrderPaid,
+    isSubmitting,
+    finalizedStatus,
+    sessionExpired,
+    confirmedSnapshot?.items?.length,
     transferredItems?.length,
-    activeOrderId, 
-    setCart, 
-    setIsConfirmed, 
+    activeOrderId,
+    setCart,
+    setIsConfirmed,
     triggerNotification,
     cartUtils
   ]);
@@ -305,25 +316,24 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     }];
   }, [cartUtils.promotions]);
 
-  // 🔥 SINCRONIZACIÓN DE CARRITO, TRASLADOS Y ESPEJO (Sin falsos positivos de cuenta pagada)
+  // 🔥 SINCRONIZACIÓN DE CARRITO, TRASLADOS Y ESPEJO (Conserva promoId, promoType e isTransferred)
   useEffect(() => {
     if (!activeOrderId || finalizedStatus || isSubmitting) return;
 
     const checkStatus = async () => {
       try {
         const res = await client.get(`/pos/orders/${activeOrderId}/status`, {
-          params: { 
+          params: {
             cuenta: clientData?.name,
             _t: Date.now()
           }
         });
-        
+
         const data = res?.data || {};
         const globalStatus = data.status;
         const accountStatus = data.accountStatus;
-        const serverItems = data.items; 
+        const serverItems = data.items;
 
-        // Sincronizar información de productos trasladados a otra cuenta
         const incomingTransferredItems = Array.isArray(data.transferredItems) ? data.transferredItems : [];
         const incomingTransferredAccounts = Array.isArray(data.transferredToAccounts) ? data.transferredToAccounts : [];
         setTransferredItems(incomingTransferredItems);
@@ -337,9 +347,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
           localStorage.removeItem('lya_client_all_transferred');
           localStorage.removeItem('lya_client_transferred_to');
         }
-        
-        // 🔥 En SALON ('mesa'), cada cliente se rige por su propio accountStatus;
-        // solo cerramos/cancelamos globalmente si toda la mesa fue cerrada o eliminada.
+
         let finalStatus = 'OPEN';
         if (globalStatus === 'CLOSED' || globalStatus === 'CANCELLED' || globalStatus === 'DELETED') {
           finalStatus = globalStatus;
@@ -363,41 +371,46 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
           let newItems = [];
           serverItems.forEach(serverItem => {
             let parsedNotes = [];
-            try { 
-              const rawNotes = JSON.parse(serverItem.notes || '[]'); 
-              parsedNotes = Array.isArray(rawNotes) 
-                ? rawNotes.filter(n => n && !n._isPromoMeta && !n._isReleased && !n._isTicketDiscountMeta) 
+            try {
+              const rawNotes = JSON.parse(serverItem.notes || '[]');
+              parsedNotes = Array.isArray(rawNotes)
+                ? rawNotes.filter(n => n && !n._isPromoMeta && !n._isReleased && !n._isTicketDiscountMeta && !n._isPaid)
                 : [];
-            } catch(e){}
+            } catch (e) {}
             const precioUnitario = Number(serverItem.subtotal) / (serverItem.quantity || 1);
-            
-            for(let i = 0; i < serverItem.quantity; i++) {
+
+            for (let i = 0; i < serverItem.quantity; i++) {
               const note = parsedNotes[i] || parsedNotes[0] || {};
               const newItem = {
                 id: serverItem.productId,
-                backendItemId: serverItem.id, 
+                backendItemId: serverItem.id,
                 nombre: serverItem.product?.name || 'Producto',
                 imagen: serverItem.product?.imageUrl || null,
                 precioUnitario: precioUnitario,
                 qty: 1,
                 detalles: note,
                 isTakeaway: serverItem.isTakeaway,
-                isAutoPromo: serverItem.isAutoPromo,
-                promoLabel: serverItem.promoLabel,
+                isAutoPromo: Boolean(serverItem.isAutoPromo),
+                promoLabel: serverItem.promoLabel || null,
+                promoId: serverItem.promoId || null,
+                promoType: serverItem.promoType || null,
+                isTransferred: Boolean(serverItem.isTransferred),
                 precioOriginal: serverItem.precioOriginal ? Number(serverItem.precioOriginal) : null,
-                status: serverItem.status || 'ACTIVE' 
+                status: serverItem.status || 'ACTIVE'
               };
-              
+
               const detailStr = JSON.stringify(newItem.detalles || {});
-              const existingIdx = newItems.findIndex(x => 
-                x.id === newItem.id && 
-                x.isTakeaway === newItem.isTakeaway && 
+              const existingIdx = newItems.findIndex(x =>
+                x.id === newItem.id &&
+                x.isTakeaway === newItem.isTakeaway &&
                 !!x.isAutoPromo === !!newItem.isAutoPromo &&
+                String(x.promoId || '') === String(newItem.promoId || '') &&
+                Boolean(x.isTransferred) === Boolean(newItem.isTransferred) &&
                 Number(x.precioUnitario).toFixed(2) === Number(newItem.precioUnitario).toFixed(2) &&
-                x.status === newItem.status && 
+                x.status === newItem.status &&
                 JSON.stringify(x.detalles || {}) === detailStr
               );
-              
+
               if (existingIdx >= 0) {
                 newItems[existingIdx].qty += 1;
               } else {
@@ -415,21 +428,20 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
             const mergedItems = [...newItems, ...computedVirtualDiscounts];
             const activeServerItems = mergedItems.filter(item => item.status !== 'CANCELLED');
             const newTotal = activeServerItems.reduce((sum, item) => sum + (item.precioUnitario * item.qty), 0);
-            
+
             const newState = { items: mergedItems, total: Math.max(0, newTotal) };
             localStorage.setItem('lya_client_snapshot', JSON.stringify(newState));
             return newState;
           });
         }
-        
+
         if (finalStatus === 'PAID') {
           if (!isOrderPaid && !isAllMoved) {
             setIsOrderPaid(true);
             localStorage.setItem('lya_client_order_paid', 'true');
-            setIsConfirmed(true); 
+            setIsConfirmed(true);
           }
         } else if (finalStatus === 'OPEN') {
-          // 🔥 FIX: Si la cuenta en el POS está abierta (sin cobrar), quitamos cualquier bloqueo de pago previo
           if (isOrderPaid) {
             setIsOrderPaid(false);
             localStorage.removeItem('lya_client_order_paid');
@@ -462,8 +474,8 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     const interval = setInterval(checkStatus, 5000);
     socket.on('pos:update', checkStatus);
     socket.on('orderPaid', handleOrderPaid);
-    
-    checkStatus(); 
+
+    checkStatus();
 
     return () => {
       clearInterval(interval);
@@ -488,15 +500,15 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     setIsLoading(true);
 
     await new Promise(resolve => setTimeout(resolve, 1500));
-    
+
     const keysToRemove = [
-      'lya_client_order_id', 'lya_client_snapshot', 'lya_client_data', 
-      'lya_client_session', 'lya_client_finalized_at', 'lya_client_finalized_status', 
+      'lya_client_order_id', 'lya_client_snapshot', 'lya_client_data',
+      'lya_client_session', 'lya_client_finalized_at', 'lya_client_finalized_status',
       'lya_client_order_paid', 'lya_client_is_confirmed', 'lya_client_last_activity',
       'lya_client_session_expired', 'lya_client_all_transferred', 'lya_client_transferred_to'
     ];
     keysToRemove.forEach(key => localStorage.removeItem(key));
-    
+
     if (typeof onLogout === 'function') {
       onLogout();
     } else {
@@ -514,11 +526,11 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
       baseApiUrl = 'https://lya-backend-2gay.onrender.com/api';
     }
     const shortId = activeOrderId.split('-')[0];
-    
-    const queryParam = type === 'llevar' 
-      ? '' 
+
+    const queryParam = type === 'llevar'
+      ? ''
       : `?cuenta=${encodeURIComponent(clientData?.name || '')}`;
-      
+
     const url = `https://pascaf-lya.vercel.app/api/pos/ticket/${shortId}${queryParam}`;
     window.open(url, '_blank');
   };
@@ -526,20 +538,20 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
   const loadMenuData = useCallback(async (isBackground = false) => {
     try {
       if (!isBackground) setIsLoading(true);
-      const [catsRes, prodsRes] = await Promise.all([ 
-        client.get(`/menu/categories?_t=${Date.now()}`).catch(() => ({ data: [] })), 
-        client.get(`/menu/products?_t=${Date.now()}`).catch(() => ({ data: [] })) 
+      const [catsRes, prodsRes] = await Promise.all([
+        client.get(`/menu/categories?_t=${Date.now()}`).catch(() => ({ data: [] })),
+        client.get(`/menu/products?_t=${Date.now()}`).catch(() => ({ data: [] }))
       ]);
-      
+
       const rawCats = catsRes.data?.data || catsRes.data || [];
       const fetchedCats = Array.isArray(rawCats) ? rawCats : [];
       const hasTodas = fetchedCats.some(c => c.id === 'todas' || (c.name && c.name.trim().toLowerCase() === 'todas'));
       const catsData = hasTodas ? fetchedCats : [{ id: 'todas', name: 'Todas' }, ...fetchedCats];
       setCategories(catsData);
-      
+
       const rawProds = prodsRes.data?.data || prodsRes.data || [];
       const prodsData = Array.isArray(rawProds) ? rawProds : [];
-      
+
       const activeProducts = prodsData.filter(p => {
         const estado = p.isActive !== undefined ? p.isActive : p.disponible;
         return !(estado === false || estado === 0 || estado === '0');
@@ -554,7 +566,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
         controlarStock: p.controlarStock || false,
         isAgotado: p.isAgotado || false
       }));
-      
+
       setProducts(activeProducts);
       if (!isBackground) setActiveCategory('todas');
     } catch (error) {
@@ -589,8 +601,8 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
 
     const handleBackgroundSync = () => loadMenuData(true);
     socket.on('stock:update', handleStockAdjustment);
-    socket.on('pos:update', handleBackgroundSync); 
-    
+    socket.on('pos:update', handleBackgroundSync);
+
     return () => {
       socket.off('stock:update', handleStockAdjustment);
       socket.off('pos:update', handleBackgroundSync);
@@ -655,14 +667,12 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     setIsOrderPaid(false);
     localStorage.removeItem('lya_client_order_paid');
     localStorage.removeItem('lya_client_all_transferred');
-    
+
     try {
       const isActuallySalon = type === 'mesa' && tableId;
       const dbOrderType = isActuallySalon ? 'SALON' : 'LLEVAR';
       let targetOrderId = activeOrderId;
 
-      // 🔥 FIX: Obtenemos el ID sin disparar setActiveOrderId todavía para evitar que checkStatus
-      // consulte la orden antes de que se inserten los ítems y se reabra a 'OPEN'.
       const createNewOrder = async () => {
         const orderPayload = { orderType: dbOrderType, tableId: isActuallySalon ? tableId : null, ticketId: clientData?.name };
         const orderRes = await client.post('/pos/orders', orderPayload);
@@ -676,14 +686,15 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
           productId: item.id,
           quantity: item.qty,
           subtotal: item.precioUnitario * item.qty,
-          cuenta: dbOrderType === 'LLEVAR' ? 'General' : (clientData?.name || 'General'), 
-          notes: JSON.stringify(item.detalles ? Array(item.qty).fill(item.detalles) : []), 
+          cuenta: dbOrderType === 'LLEVAR' ? 'General' : (clientData?.name || 'General'),
+          notes: JSON.stringify(item.detalles ? Array(item.qty).fill(item.detalles) : []),
           isTakeaway: item.isTakeaway || false,
           isAutoPromo: item.isAutoPromo || false,
           promoLabel: item.promoLabel || null,
           promoId: item.promoId || null,
           promoType: item.promoType || null,
-          precioOriginal: item.precioOriginal ? Number(item.precioOriginal) : null
+          precioOriginal: item.precioOriginal ? Number(item.precioOriginal) : null,
+          isTransferred: Boolean(item.isTransferred)
         }))
       };
 
@@ -706,19 +717,20 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
         }
       }
 
-      // Ahora que los ítems ya existen en BD y la orden está en 'OPEN', guardamos el activeOrderId
       setActiveOrderId(targetOrderId);
       localStorage.setItem('lya_client_order_id', targetOrderId);
 
       setConfirmedSnapshot(prev => {
         const baseItems = orderWasClosedOrDeleted ? [] : [...prev.items].filter(i => !i.isVirtualDiscount && i.promoType !== 'TICKET_DISCOUNT');
         const newPhysicalItems = [...baseItems];
-        
+
         physicalItems.forEach(cartItem => {
           const detailStr1 = JSON.stringify(cartItem.detalles || {});
-          const existingIndex = newPhysicalItems.findIndex(i => 
-            i.id === cartItem.id && i.isTakeaway === cartItem.isTakeaway && 
+          const existingIndex = newPhysicalItems.findIndex(i =>
+            i.id === cartItem.id && i.isTakeaway === cartItem.isTakeaway &&
             !!i.isAutoPromo === !!cartItem.isAutoPromo &&
+            String(i.promoId || '') === String(cartItem.promoId || '') &&
+            Boolean(i.isTransferred) === Boolean(cartItem.isTransferred) &&
             Number(i.precioUnitario).toFixed(2) === Number(cartItem.precioUnitario).toFixed(2) &&
             JSON.stringify(i.detalles || {}) === detailStr1
           );
@@ -729,7 +741,6 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
           }
         });
 
-        // Recalcular Descuento por Ticket sobre la totalidad de ítems físicos sin parpadeos
         const updatedVirtualDiscounts = computeTicketDiscountForPhysicalItems(newPhysicalItems);
         const finalMergedItems = [...newPhysicalItems, ...updatedVirtualDiscounts];
         const finalTotal = finalMergedItems
@@ -778,7 +789,7 @@ export function useClientMenuController({ clientData, type, tableId, tableNumber
     confirmedTotal, confirmedPhysicalSubtotal, confirmedTicketDiscount, confirmedItemsCount,
     transferredItems, transferredToAccounts,
     isLoggingOut, displayName, displayPhone, visibleProducts,
-    triggerNotification, handleLogout, handleDownloadTicket, cycleTheme, 
+    triggerNotification, handleLogout, handleDownloadTicket, cycleTheme,
     cycleSize, handleAddDirectly, handleConfirmOrder, getCategoryName,
     diagnosticError,
     cartUtils

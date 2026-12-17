@@ -5,7 +5,7 @@ import OrderItem from './OrderItem.model.js';
 import Product from '../menu/Product.model.js';
 import Table from './Table.model.js';
 import Transaction from '../cash/Transaction.model.js';
-import User from '../users/User.model.js'; 
+import User from '../users/User.model.js';
 import { ThermalPrinter, PrinterTypes, CharacterSet } from 'node-thermal-printer';
 
 // =========================================================================
@@ -47,6 +47,40 @@ const extractAccountTicketDiscount = (accountItems) => {
   return null;
 };
 
+// 🔥 DETECTOR BLINDADO DE DEPARTAMENTO Y RESOLUCIÓN DE FOLIO/BARCODE
+const isPasteleriaDepartamento = (departamento) => {
+  if (!departamento) return false;
+  return String(departamento)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .includes('PASTELERIA');
+};
+
+const resolvePosTicketFolios = (order, itemsList = []) => {
+  const baseFolioStr = String(order.id || '').split('-')[0].toUpperCase();
+  const rawId = String(order.ticketId || '');
+  const isMostrador =
+    order.orderType === 'LLEVAR' &&
+    (rawId.startsWith('MOSTRADOR') || rawId.startsWith('VITRINA') || rawId.startsWith('MOS-'));
+
+  const hasPasteleria = itemsList.some(i => isPasteleriaDepartamento(i.product?.departamento));
+  const hasCafeteria = itemsList.some(i => !isPasteleriaDepartamento(i.product?.departamento));
+
+  const foliosArr = [];
+  if (isMostrador && !hasPasteleria) {
+    foliosArr.push(`MOS-${baseFolioStr}`);
+  } else {
+    if (hasCafeteria || !hasPasteleria) foliosArr.push(`CAF-${baseFolioStr}`);
+    if (hasPasteleria) foliosArr.push(`PAS-${baseFolioStr}`);
+  }
+
+  const isMixed = foliosArr.length > 1;
+  const barcodeValue = isMixed ? `MIX-${baseFolioStr}` : foliosArr[0];
+
+  return { foliosArr, barcodeValue, isMixed };
+};
+
 // ==========================================
 // 🧾 OBTENER HISTORIAL DE TICKETS (SOLO PAGADOS)
 // ==========================================
@@ -54,7 +88,7 @@ export const getTickets = async (req, res) => {
   try {
     const tickets = await Order.findAll({
       where: {
-        status: 'PAID' 
+        status: 'PAID'
       },
       include: [
         { model: Table, as: 'table', attributes: ['id', 'number', 'zone'] },
@@ -65,7 +99,7 @@ export const getTickets = async (req, res) => {
         }
       ],
       order: [['updatedAt', 'DESC']],
-      limit: 150 
+      limit: 150
     });
 
     res.json(tickets);
@@ -81,18 +115,18 @@ export const getTickets = async (req, res) => {
 export const getTodayTickets = async (req, res) => {
   try {
     const localNow = getLocalNow();
-    
+
     const localYear = localNow.getFullYear();
     const localMonth = String(localNow.getMonth() + 1).padStart(2, '0');
     const localDay = String(localNow.getDate()).padStart(2, '0');
-    
+
     const todayStr = `${localYear}-${localMonth}-${localDay}`;
     const startOfDay = new Date(`${todayStr}T00:00:00.000-06:00`);
     const endOfDay = new Date(`${todayStr}T23:59:59.999-06:00`);
 
     const tickets = await Order.findAll({
       where: {
-        status: 'PAID', 
+        status: 'PAID',
         updatedAt: {
           [Op.between]: [startOfDay, endOfDay]
         }
@@ -116,22 +150,22 @@ export const getTodayTickets = async (req, res) => {
 };
 
 // ==========================================
-// 🖨️ IMPRIMIR TICKET (CONSOLA BACKEND / FÍSICO)
+// 🖨️ IMPRIMIR TICKET (CONSOLA BACKEND / FÍSICO CON CODE128)
 // ==========================================
 export const printOrderTicket = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const { cuentaName } = req.body; 
+    const { cuentaName } = req.body;
 
     const order = await Order.findByPk(orderId, {
       include: [
         { model: Table, as: 'table' },
-        { 
-          model: OrderItem, 
-          as: 'items', 
+        {
+          model: OrderItem,
+          as: 'items',
           where: { status: 'ACTIVE' },
           required: false,
-          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'departamento'] }] 
+          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'departamento'] }]
         }
       ]
     });
@@ -142,16 +176,21 @@ export const printOrderTicket = async (req, res) => {
 
     let cashierName = 'Sistema';
     try {
-      const tx = await Transaction.findOne({ where: { referenceId: order.id, source: 'CAFETERIA' }, order: [['createdAt', 'DESC']] });
+      const tx = await Transaction.findOne({ where: { referenceId: order.id }, order: [['createdAt', 'DESC']] });
       const userIdToLook = (tx && tx.createdBy) ? tx.createdBy : order.createdBy;
       if (userIdToLook) {
         const userObj = await User.findByPk(userIdToLook);
         if (userObj) cashierName = userObj.fullName?.split(' ')[0] || userObj.username;
       }
-    } catch(e){}
+    } catch (e) {}
+
+    let itemsFiltrados = order.items || [];
+    if (cuentaName && cuentaName !== 'General') {
+      itemsFiltrados = itemsFiltrados.filter(i => i.cuenta === cuentaName);
+    }
 
     let printer = new ThermalPrinter({
-      type: PrinterTypes.EPSON,      
+      type: PrinterTypes.EPSON,
       characterSet: CharacterSet.PC852_LATIN2,
       removeSpecialCharacters: false,
       width: 42,
@@ -160,14 +199,14 @@ export const printOrderTicket = async (req, res) => {
     printer.alignCenter();
     printer.setTextDoubleHeight();
     printer.setTextDoubleWidth();
-    printer.println("𝓛𝔂𝓪"); 
-    
+    printer.println("𝓛𝔂𝓪");
+
     printer.setTextNormal();
     printer.bold(true);
     printer.println("Pasteleria & Cafeteria");
     printer.bold(false);
     printer.println("Pijijiapan, Chiapas");
-    
+
     printer.drawLine();
 
     let isLlevar = order.orderType === 'LLEVAR';
@@ -176,7 +215,7 @@ export const printOrderTicket = async (req, res) => {
 
     if (isLlevar) {
       if (rawId.startsWith('MOSTRADOR') || rawId.startsWith('VITRINA') || rawId.startsWith('MOS-')) {
-        identificadorMesa = 'Mostrador'; 
+        identificadorMesa = 'Mostrador';
       } else {
         let idLimpio = rawId.split(' - ')[0].replace(/Llevar\s*#?/i, '').trim();
         identificadorMesa = `Pedido #${idLimpio || 'Llevar'}`;
@@ -185,13 +224,7 @@ export const printOrderTicket = async (req, res) => {
       identificadorMesa = `Mesa #${order.table?.number || 'Salon'}`;
     }
 
-    const baseFolioStr = order.id.split('-')[0].toUpperCase();
-    const hasPasteleria = order.items.some(i => i.product?.departamento === 'pasteleria');
-    const hasCafeteria = order.items.some(i => i.product?.departamento !== 'pasteleria');
-    
-    let foliosArr = [];
-    if (hasCafeteria || !hasPasteleria) foliosArr.push(`CAF-${baseFolioStr}`);
-    if (hasPasteleria) foliosArr.push(`PAS-${baseFolioStr}`);
+    const { foliosArr, barcodeValue, isMixed } = resolvePosTicketFolios(order, itemsFiltrados);
 
     printer.alignCenter();
     printer.println("COMPROBANTE DE VENTA");
@@ -200,7 +233,7 @@ export const printOrderTicket = async (req, res) => {
     foliosArr.forEach(folio => printer.println(folio));
     printer.setTextNormal();
     printer.drawLine();
-    
+
     const d = getLocalNow();
     const diaSemana = d.toLocaleDateString('es-MX', { weekday: 'long', timeZone: 'America/Mexico_City' });
     const diaSemanaCap = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
@@ -216,7 +249,7 @@ export const printOrderTicket = async (req, res) => {
     if (cuentaName && cuentaName !== 'General') {
       printer.println(`Cuenta de:        ${parseAccountName(cuentaName)}`);
     }
-    
+
     printer.drawLine();
 
     printer.alignCenter();
@@ -224,11 +257,6 @@ export const printOrderTicket = async (req, res) => {
     printer.println("DETALLE DE CONSUMO");
     printer.bold(false);
     printer.alignLeft();
-
-    let itemsFiltrados = order.items || [];
-    if (cuentaName && cuentaName !== 'General') {
-      itemsFiltrados = itemsFiltrados.filter(i => i.cuenta === cuentaName);
-    }
 
     const cuentasUnicas = Array.from(new Set(itemsFiltrados.map(i => i.cuenta || 'General')));
     let grandTotal = 0;
@@ -246,14 +274,14 @@ export const printOrderTicket = async (req, res) => {
       const groupedAccountItems = [];
       accountItemsRaw.forEach(item => {
         let notes = '[]';
-        try { 
+        try {
           const parsed = JSON.parse(item.notes || '[]');
           notes = JSON.stringify(Array.isArray(parsed) ? parsed : [parsed]);
-        } catch(e){}
-        
+        } catch (e) {}
+
         const key = `${item.productId}-${item.isTakeaway}-${notes}`;
         const existing = groupedAccountItems.find(g => g.key === key);
-        
+
         if (existing) {
           existing.quantity += item.quantity;
           existing.subtotal += Number(item.subtotal);
@@ -280,7 +308,7 @@ export const printOrderTicket = async (req, res) => {
         const subtotal = item.subtotal;
         grandTotal += subtotal;
         const nombreLlevar = item.isTakeaway ? `(Llevar) ${item.product?.name || "Prod"}` : (item.product?.name || "Prod");
-        
+
         printer.tableCustom([
           { text: `${item.quantity}x`, align: "LEFT", width: 0.15 },
           { text: nombreLlevar, align: "LEFT", width: 0.55 },
@@ -292,7 +320,7 @@ export const printOrderTicket = async (req, res) => {
         }
 
         let preps = [];
-        try { preps = JSON.parse(item.notes); } catch(e){}
+        try { preps = JSON.parse(item.notes); } catch (e) {}
         preps.forEach(p => {
           if (p.tamano) {
             let extra = `- ${p.tamano}`;
@@ -322,7 +350,7 @@ export const printOrderTicket = async (req, res) => {
       printer.println("RESUMEN POR CUENTAS");
       printer.bold(false);
       printer.alignLeft();
-      
+
       cuentasUnicas.forEach(accName => {
         const accountItemsRaw = itemsFiltrados.filter(i => (i.cuenta || 'General') === accName);
         let subTotalAcc = accountItemsRaw.reduce((sum, i) => sum + Number(i.subtotal), 0);
@@ -341,15 +369,27 @@ export const printOrderTicket = async (req, res) => {
     printer.setTextDoubleHeight();
     printer.println(`TOTAL CONSUMIDO: $${grandTotal.toFixed(2)}`);
     printer.setTextNormal();
-    
+
     printer.drawLine();
     printer.alignCenter();
+    if (isMixed) {
+      printer.println("TICKET MIXTO (CAFETERIA + PASTELERIA)");
+    }
+    try {
+      printer.code128(barcodeValue, { width: 'MEDIUM', height: 55, text: 2 });
+    } catch (e) {
+      printer.bold(true);
+      printer.println(barcodeValue);
+      printer.bold(false);
+    }
+    printer.println("");
+
     printer.bold(true);
     printer.println("!Muchas gracias por tu preferencia!");
     printer.bold(false);
     printer.println("Este documento es un comprobante");
     printer.println("de caja impreso.");
-    printer.cut(); 
+    printer.cut();
 
     res.json({ message: 'Ticket enviado a impresión exitosamente' });
   } catch (error) {
@@ -359,7 +399,7 @@ export const printOrderTicket = async (req, res) => {
 };
 
 // ==========================================
-// 📱 GENERAR VISTA DEL TICKET DIGITAL PARA EL CLIENTE
+// 📱 GENERAR VISTA DEL TICKET DIGITAL PARA EL CLIENTE (CON CODE128)
 // ==========================================
 export const shareOrderTicket = async (req, res) => {
   try {
@@ -376,7 +416,7 @@ export const shareOrderTicket = async (req, res) => {
       });
 
       if (foundOrder) {
-        orderId = foundOrder.id; 
+        orderId = foundOrder.id;
       } else {
         return res.status(404).send('<h1>Ticket no encontrado o expirado</h1>');
       }
@@ -385,12 +425,12 @@ export const shareOrderTicket = async (req, res) => {
     const order = await Order.findByPk(orderId, {
       include: [
         { model: Table, as: 'table', attributes: ['number', 'zone'] },
-        { 
-          model: OrderItem, 
-          as: 'items', 
+        {
+          model: OrderItem,
+          as: 'items',
           where: { status: 'ACTIVE' },
           required: false,
-          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'departamento'] }] 
+          include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'departamento'] }]
         }
       ]
     });
@@ -401,13 +441,13 @@ export const shareOrderTicket = async (req, res) => {
 
     let cashierName = 'Sistema';
     try {
-      const tx = await Transaction.findOne({ where: { referenceId: order.id, source: 'CAFETERIA' }, order: [['createdAt', 'DESC']] });
+      const tx = await Transaction.findOne({ where: { referenceId: order.id }, order: [['createdAt', 'DESC']] });
       const userIdToLook = (tx && tx.createdBy) ? tx.createdBy : order.createdBy;
       if (userIdToLook) {
         const userObj = await User.findByPk(userIdToLook);
         if (userObj) cashierName = userObj.fullName?.split(' ')[0] || userObj.username;
       }
-    } catch(e) {}
+    } catch (e) {}
 
     let allItems = order.items || [];
     const cuentasDisponibles = Array.from(new Set(allItems.map(i => i.cuenta || 'General')));
@@ -419,7 +459,7 @@ export const shareOrderTicket = async (req, res) => {
 
     const rawTotalAmount = itemsFiltrados.reduce((sum, item) => sum + Number(item.subtotal), 0);
     const cuentasAVisualizarHtml = Array.from(new Set(itemsFiltrados.map(i => i.cuenta || 'General')));
-    
+
     let totalDiscountSum = 0;
     cuentasAVisualizarHtml.forEach(acc => {
       const accItems = itemsFiltrados.filter(i => (i.cuenta || 'General') === acc);
@@ -428,9 +468,9 @@ export const shareOrderTicket = async (req, res) => {
     });
 
     const totalAmount = Math.max(0, rawTotalAmount - totalDiscountSum);
-    
+
     const nombreCliente = parseAccountName(order.clientName || (cuentaSeleccionada !== 'Todas' ? cuentaSeleccionada : 'Público General'));
-    
+
     const rawDate = new Date(order.createdAt);
     const d = new Date(rawDate.toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
 
@@ -455,14 +495,7 @@ export const shareOrderTicket = async (req, res) => {
       identificadorMesa = `Mesa #${order.table?.number || 'Salón'}`;
     }
 
-    const baseFolioStr = order.id.split('-')[0].toUpperCase();
-    const hasPasteleria = itemsFiltrados.some(i => i.product?.departamento === 'pasteleria');
-    const hasCafeteria = itemsFiltrados.some(i => i.product?.departamento !== 'pasteleria');
-    
-    let foliosArr = [];
-    if (hasCafeteria || !hasPasteleria) foliosArr.push(`CAF-${baseFolioStr}`);
-    if (hasPasteleria) foliosArr.push(`PAS-${baseFolioStr}`);
-    
+    const { foliosArr, barcodeValue, isMixed } = resolvePosTicketFolios(order, itemsFiltrados);
     const ticketFolioHTML = foliosArr.join('<br>');
     const ticketFolioFile = foliosArr.join('_');
 
@@ -483,14 +516,16 @@ export const shareOrderTicket = async (req, res) => {
       <script>
         tailwind.config = { corePlugins: { preflight: true } }
       </script>
+      <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800;900&display=swap');
         body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; margin: 0; padding: 0; }
-        
-        @media print { 
-          .no-print { display: none !important; } 
+        #ticket-barcode { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; image-rendering: pixelated; }
+
+        @media print {
+          .no-print { display: none !important; }
           body { background-color: white !important; padding: 0 !important; }
           #ticket-card { box-shadow: none !important; border: none !important; margin: 0 auto !important; }
         }
@@ -553,14 +588,14 @@ export const shareOrderTicket = async (req, res) => {
                 const groupedAccountItems = [];
                 accountItemsRaw.forEach(item => {
                   let notes = '[]';
-                  try { 
+                  try {
                     const parsed = JSON.parse(item.notes || '[]');
                     notes = JSON.stringify(Array.isArray(parsed) ? parsed : [parsed]);
-                  } catch(e){}
-                  
+                  } catch (e) {}
+
                   const key = `${item.productId}-${item.isTakeaway}-${notes}`;
                   const existing = groupedAccountItems.find(g => g.key === key);
-                  
+
                   if (existing) {
                     existing.quantity += item.quantity;
                     existing.subtotal += Number(item.subtotal);
@@ -585,7 +620,7 @@ export const shareOrderTicket = async (req, res) => {
                     
                     ${groupedAccountItems.map(item => {
                       let preps = [];
-                      try { preps = JSON.parse(item.notes); } catch(e){}
+                      try { preps = JSON.parse(item.notes); } catch (e) {}
 
                       return `
                       <div class="flex items-start gap-3 text-sm px-1 mb-3">
@@ -648,17 +683,28 @@ export const shareOrderTicket = async (req, res) => {
 
             <div class="border-t border-slate-200 my-5"></div>
 
+            <!-- CÓDIGO DE BARRAS ESCANEABLE (UNIFICA TICKETS MIXTOS) -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 text-center">
+              <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">
+                ${isMixed ? 'Ticket Mixto · Cafetería + Pastelería' : 'Código de Comprobante'}
+              </p>
+              <canvas id="ticket-barcode"></canvas>
+              <p class="text-[10px] text-slate-500 font-semibold mt-2">
+                Presenta este código para consultas o aclaraciones en caja
+              </p>
+            </div>
+
             <div class="text-center space-y-2 mb-6 bg-slate-50/80 p-4 rounded-2xl">
               <p class="text-[10px] font-black uppercase text-amber-600 tracking-widest">Ubicación</p>
               <p class="text-[11px] text-slate-600 font-medium leading-relaxed">
                 Segunda Calle Ote. Nte., Nuevo Mexico,<br>30540 Pijijiapan, Chis.
               </p>
-              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline">
+              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline no-print">
                 📍 Ver en Google Maps
               </a>
             </div>
 
-            <div class="text-center mt-8 space-y-1">
+            <div class="text-center mt-6 space-y-1">
               <p class="font-black text-slate-800 text-sm">¡Gracias por celebrar con nosotros!</p>
               <p class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">Comprobante Digital de Caja</p>
             </div>
@@ -678,6 +724,33 @@ export const shareOrderTicket = async (req, res) => {
       </div>
 
       <script>
+        const BARCODE_VALUE = ${JSON.stringify(barcodeValue)};
+
+        function renderTicketBarcode() {
+          const canvas = document.getElementById('ticket-barcode');
+          if (!canvas || typeof window.JsBarcode !== 'function') return;
+          try {
+            window.JsBarcode(canvas, BARCODE_VALUE, {
+              format: 'CODE128',
+              width: 2.4,
+              height: 64,
+              displayValue: true,
+              font: 'monospace',
+              fontOptions: 'bold',
+              fontSize: 15,
+              textMargin: 5,
+              margin: 12,
+              background: '#FFFFFF',
+              lineColor: '#000000'
+            });
+          } catch (e) {
+            console.error('Error pintando código de barras:', e);
+          }
+        }
+
+        document.addEventListener('DOMContentLoaded', renderTicketBarcode);
+        renderTicketBarcode();
+
         async function descargarPDF() {
           const btn = document.getElementById('btn-descargar');
           const originalText = btn.innerHTML;
@@ -688,24 +761,25 @@ export const shareOrderTicket = async (req, res) => {
           const element = document.getElementById('ticket-card');
 
           try {
+            renderTicketBarcode();
             window.scrollTo(0, 0);
             await document.fonts.ready;
 
-            const canvas = await html2canvas(element, { 
-              scale: 3, 
-              useCORS: true, 
+            const canvas = await html2canvas(element, {
+              scale: 3,
+              useCORS: true,
               backgroundColor: '#ffffff'
             });
 
             const imgData = canvas.toDataURL('image/png');
-            const pdfWidth = 80; 
-            const pdfHeight = (canvas.height * pdfWidth) / canvas.width; 
+            const pdfWidth = 80;
+            const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
 
             const { jsPDF } = window.jspdf;
             const pdf = new jsPDF({
               orientation: 'portrait',
               unit: 'mm',
-              format: [pdfWidth, pdfHeight] 
+              format: [pdfWidth, pdfHeight]
             });
 
             pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);

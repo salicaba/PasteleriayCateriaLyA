@@ -35,10 +35,31 @@ const parseIdArray = (data) => {
   return [];
 };
 
+const normId = (id) => String(id || '').trim().toLowerCase();
+
+const getPromoTriggerIds = (promo) => {
+  if (!promo) return [];
+  const applyList = parseIdArray(promo.applyToProducts || promo.apply_to_products);
+  if (applyList.length > 0) return applyList.map(normId);
+  const single = promo.productId || promo.product_id;
+  return single ? [normId(single)] : [];
+};
+
+const matchesGhostPromo = (item, promo) => {
+  if (!item?.isAutoPromo || item.isVirtualDiscount || item.promoLabel === 'OFERTA' || !promo) return false;
+  if (item.promoId) return normId(item.promoId) === normId(promo.id);
+  const triggerIds = getPromoTriggerIds(promo);
+  const rewardIds = parseIdArray(promo.rewardProducts || promo.reward_products).map(normId);
+  const validIds = new Set([...triggerIds, ...rewardIds]);
+  return validIds.has(normId(item.id));
+};
+
 export const useClientCart = (
   triggerNotification,
   confirmedAccountSubtotal = 0,
-  confirmedTicketDiscount = 0
+  confirmedTicketDiscount = 0,
+  confirmedItems = [],
+  isOrderPaid = false
 ) => {
   const [_cart, _setCart] = useState([]);
   const cartRef = useRef([]);
@@ -48,6 +69,14 @@ export const useClientCart = (
 
   const confirmedSubtotalRef = useRef(Number(confirmedAccountSubtotal || 0));
   const confirmedDiscountRef = useRef(Number(confirmedTicketDiscount || 0));
+  const confirmedItemsRef = useRef(Array.isArray(confirmedItems) ? confirmedItems : []);
+  const isOrderPaidRef = useRef(Boolean(isOrderPaid));
+
+  // Sincronización inmediata en cada render para evitar desfases al volver al menú
+  confirmedSubtotalRef.current = Number(confirmedAccountSubtotal || 0);
+  confirmedDiscountRef.current = Number(confirmedTicketDiscount || 0);
+  confirmedItemsRef.current = Array.isArray(confirmedItems) ? confirmedItems : [];
+  isOrderPaidRef.current = Boolean(isOrderPaid);
 
   const [pendingPromoReward, setPendingPromoReward] = useState(null);
   const [suspendedPromos, setSuspendedPromos] = useState([]);
@@ -56,6 +85,19 @@ export const useClientCart = (
   const [promoWarning, setPromoWarning] = useState({
     isOpen: false, message: '', onConfirm: null, onCancel: null
   });
+
+  // Ítems ya enviados a cocina de la misma cuenta SIN pagar que sí pueden sumar a promos (excluye movidos/unidos)
+  const getEligibleConfirmedItems = () => {
+    if (isOrderPaidRef.current) return [];
+    return (confirmedItemsRef.current || []).filter(
+      item =>
+        item &&
+        item.status !== 'CANCELLED' &&
+        !item.isVirtualDiscount &&
+        item.promoType !== 'TICKET_DISCOUNT' &&
+        !item.isTransferred
+    );
+  };
 
   useEffect(() => {
     const fetchPromos = async () => {
@@ -104,24 +146,13 @@ export const useClientCart = (
       const validDaysAsNumbers = parseValidDays(daysRaw);
       if (validDaysAsNumbers.length > 0 && !validDaysAsNumbers.includes(today)) return false;
 
-      const pIdStr = String(productId);
-      const applyList = parseIdArray(p.applyToProducts || p.apply_to_products);
-      const matchesSingle = String(p.productId || p.product_id) === pIdStr;
-      const isTrigger = applyList.length > 0 ? applyList.includes(pIdStr) : matchesSingle;
-
-      if (!isTrigger) return false;
+      const pIdStr = normId(productId);
+      const triggerIds = getPromoTriggerIds(p);
+      if (!triggerIds.includes(pIdStr)) return false;
 
       if (controlarStock && currentStock !== null) {
         const threshold = Number(p.minStockThreshold || p.min_stock_threshold || 0);
-        let requiredQty = 1;
-        if (p.type === 'NxM' || p.type === 'NTH_FIXED') {
-          requiredQty = Number(p.buyQty || p.buy_qty || 2);
-        } else if (p.type === 'BOGO') {
-          requiredQty = Number(p.buyQty || p.buy_qty || 1);
-        } else if (p.type === 'COMBO') {
-          requiredQty = 1;
-        }
-        if (currentStock < requiredQty || currentStock <= threshold || currentStock <= 0) {
+        if (currentStock <= threshold || currentStock <= 0) {
           return false;
         }
       }
@@ -219,7 +250,7 @@ export const useClientCart = (
     };
   };
 
-  // 🔥 MOTOR MULTI-ETAPA: Sincronización de las 6 Promociones
+  // 🔥 MOTOR MULTI-ETAPA: Sincronización de las 6 Promociones (incluye rondas ya enviadas a cocina)
   const syncPromotions = (cartState, customPromosList = null) => {
     const promosList = customPromosList || promotionsRef.current || promotions;
     let cleanCart = [...cartState];
@@ -261,56 +292,69 @@ export const useClientCart = (
       return item;
     });
 
-    // 2. Agrupación por Piscina (Pooling) para NxM, BOGO, NTH_FIXED y COMBO (solo carrito actual)
+    // 2. Agrupación por Piscina (Pooling) combinando rondas confirmadas + carrito nuevo
+    const eligibleConfirmed = getEligibleConfirmedItems();
+    const combinedItems = [
+      ...eligibleConfirmed.map(i => ({ ...i, _fromConfirmed: true })),
+      ...cleanCart.map(i => ({ ...i, _fromConfirmed: false }))
+    ];
+
     const promoGroups = {};
 
-    cleanCart.forEach(item => {
-      if (item.status === 'CANCELLED' || item.isVirtualDiscount) return;
+    combinedItems.forEach(item => {
+      if (item.status === 'CANCELLED' || item.isVirtualDiscount || item.isTransferred) return;
 
       let activePromo = null;
-      if (item.isAutoPromo && item.promoId && item.promoLabel !== 'OFERTA') {
-        activePromo = promosList.find(p => String(p.id) === String(item.promoId));
+      if (item.isAutoPromo && item.promoLabel !== 'OFERTA') {
+        activePromo =
+          (item.promoId && promosList.find(p => normId(p.id) === normId(item.promoId))) ||
+          promosList.find(
+            p => ['NxM', 'BOGO', 'NTH_FIXED', 'COMBO'].includes(p.type) && matchesGhostPromo(item, p)
+          );
       } else {
-        activePromo = getActivePromo(item.id, item.stock, item.controlarStock, promosList);
+        activePromo = getActivePromo(
+          item.id,
+          item._fromConfirmed ? null : item.stock,
+          item._fromConfirmed ? false : item.controlarStock,
+          promosList
+        );
       }
 
       if (activePromo && ['NxM', 'BOGO', 'NTH_FIXED', 'COMBO'].includes(activePromo.type)) {
-        const key = String(activePromo.id);
+        const key = normId(activePromo.id);
         if (!promoGroups[key]) {
           promoGroups[key] = { normalQty: 0, triggerQtys: {}, ghosts: [], activePromo };
         }
 
-        if (item.isAutoPromo && String(item.promoId) === String(activePromo.id) && item.promoLabel !== 'OFERTA') {
+        const itemIdNorm = normId(item.id);
+        const qtyNum = Number(item.qty) || 1;
+
+        if (item.isAutoPromo && matchesGhostPromo(item, activePromo)) {
           promoGroups[key].ghosts.push(item);
           if (activePromo.type === 'COMBO') {
-            promoGroups[key].triggerQtys[item.id] = (promoGroups[key].triggerQtys[item.id] || 0) + item.qty;
+            promoGroups[key].triggerQtys[itemIdNorm] =
+              (promoGroups[key].triggerQtys[itemIdNorm] || 0) + qtyNum;
           }
         } else if (!item.isAutoPromo || item.promoLabel === 'OFERTA') {
-          const applyList = parseIdArray(activePromo.applyToProducts || activePromo.apply_to_products);
-          const isTrigger = applyList.length > 0
-            ? applyList.includes(String(item.id))
-            : String(activePromo.productId || activePromo.product_id) === String(item.id);
-
-          if (isTrigger) {
-            promoGroups[key].normalQty += item.qty;
-            promoGroups[key].triggerQtys[item.id] = (promoGroups[key].triggerQtys[item.id] || 0) + item.qty;
+          const triggerIds = getPromoTriggerIds(activePromo);
+          if (triggerIds.includes(itemIdNorm)) {
+            promoGroups[key].normalQty += qtyNum;
+            promoGroups[key].triggerQtys[itemIdNorm] =
+              (promoGroups[key].triggerQtys[itemIdNorm] || 0) + qtyNum;
           }
         }
       }
     });
 
-    // Podar fantasmas si el cliente redujo artículos disparadores
+    // Podar fantasmas NO enviados si el cliente redujo artículos disparadores en su carrito actual
     Object.values(promoGroups).forEach(group => {
       let expectedGhosts = 0;
-      const applyList = parseIdArray(group.activePromo.applyToProducts || group.activePromo.apply_to_products);
-      const triggerIds = applyList.length > 0
-        ? applyList
-        : [String(group.activePromo.productId || group.activePromo.product_id)].filter(Boolean);
+      const triggerIds = getPromoTriggerIds(group.activePromo);
 
       if (group.activePromo.type === 'NxM') {
         const pay = Number(group.activePromo.payQty || group.activePromo.pay_qty || 1);
         const buy = Number(group.activePromo.buyQty || group.activePromo.buy_qty || 2);
-        expectedGhosts = Math.floor(group.normalQty / pay) * (buy - pay);
+        expectedGhosts = Math.floor(group.normalQty / pay) * Math.max(1, buy - pay);
       } else if (group.activePromo.type === 'BOGO') {
         const buyReq = Number(group.activePromo.buyQty || group.activePromo.buy_qty || 1);
         const rewardGiven = Number(group.activePromo.payQty || group.activePromo.pay_qty || 1);
@@ -332,13 +376,13 @@ export const useClientCart = (
         }
       }
 
-      const currentGhostQty = group.ghosts.reduce((sum, g) => sum + g.qty, 0);
+      const currentGhostQty = group.ghosts.reduce((sum, g) => sum + (Number(g.qty) || 1), 0);
 
       if (currentGhostQty > expectedGhosts) {
         let toRemove = currentGhostQty - expectedGhosts;
         for (let i = cleanCart.length - 1; i >= 0; i--) {
           const item = cleanCart[i];
-          if (item.isAutoPromo && String(item.promoId) === String(group.activePromo.id) && item.promoLabel !== 'OFERTA') {
+          if (matchesGhostPromo(item, group.activePromo)) {
             if (item.qty <= toRemove) {
               toRemove -= item.qty;
               cleanCart.splice(i, 1);
@@ -371,7 +415,7 @@ export const useClientCart = (
       const itemsCuenta = cleanCart.filter(item => item.status !== 'CANCELLED' && item.promoType !== 'TICKET_DISCOUNT' && !item.isVirtualDiscount);
       const subtotalCarritoNuevo = itemsCuenta.reduce((acc, item) => acc + ((item.precioUnitario || 0) * (item.qty || 0)), 0);
       const prevConfirmedSubtotal = Number(confirmedSubtotalRef.current || 0);
-      const prevConfirmedDiscount = Number(confirmedDiscountRef.current || 0); // valor negativo o 0
+      const prevConfirmedDiscount = Number(confirmedDiscountRef.current || 0);
 
       const subtotalCuentaTotal = itemsCuenta.length > 0 ? (subtotalCarritoNuevo + prevConfirmedSubtotal) : 0;
 
@@ -388,7 +432,6 @@ export const useClientCart = (
         let totalExpectedDiscount = isPercentage ? (subtotalCuentaTotal * (rawDiscount / 100)) : rawDiscount;
         totalExpectedDiscount = -Math.min(subtotalCuentaTotal, Math.abs(totalExpectedDiscount));
 
-        // Restamos lo que ya se haya descontado en la nota confirmada para no duplicar descuentos fijos
         const incrementalDiscount = totalExpectedDiscount - prevConfirmedDiscount;
         const finalDiscountPrice = incrementalDiscount < -0.009 ? incrementalDiscount : 0;
 
@@ -442,13 +485,11 @@ export const useClientCart = (
   };
 
   useEffect(() => {
-    confirmedSubtotalRef.current = Number(confirmedAccountSubtotal || 0);
-    confirmedDiscountRef.current = Number(confirmedTicketDiscount || 0);
     if (cartRef.current.length > 0) {
       setCart(cartRef.current, promotionsRef.current);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmedAccountSubtotal, confirmedTicketDiscount]);
+  }, [confirmedAccountSubtotal, confirmedTicketDiscount, confirmedItems, isOrderPaid]);
 
   useEffect(() => {
     if (cartRef.current.length > 0) {
@@ -463,7 +504,7 @@ export const useClientCart = (
     setCart(prev => {
       const newCart = [...prev];
       const existingGhostIdx = newCart.findIndex(p =>
-        p.cartItemId === ghostItem.cartItemId && p.isAutoPromo && String(p.promoId) === String(promo.id) && p.status !== 'CANCELLED'
+        p.cartItemId === ghostItem.cartItemId && p.isAutoPromo && normId(p.promoId) === normId(promo.id) && p.status !== 'CANCELLED'
       );
 
       if (existingGhostIdx !== -1) {
@@ -495,7 +536,7 @@ export const useClientCart = (
 
     const promosList = promotionsRef.current || promotions;
     const activePromo = itemToRemove.promoId
-      ? promosList.find(p => String(p.id) === String(itemToRemove.promoId))
+      ? promosList.find(p => normId(p.id) === normId(itemToRemove.promoId))
       : getActivePromo(itemToRemove.id, itemToRemove.stock, itemToRemove.controlarStock, promosList);
 
     let remainingGhostToRemove = qtyToRemove;
@@ -514,10 +555,7 @@ export const useClientCart = (
     }
 
     if (activePromo && (activePromo.type === 'NxM' || activePromo.type === 'BOGO')) {
-      const applyList = parseIdArray(activePromo.applyToProducts || activePromo.apply_to_products);
-      const triggerIds = applyList.length > 0
-        ? applyList
-        : [String(activePromo.productId || activePromo.product_id)].filter(Boolean);
+      const triggerIds = getPromoTriggerIds(activePromo);
 
       let parentsToRemove = 0;
       if (activePromo.type === 'NxM') {
@@ -536,7 +574,7 @@ export const useClientCart = (
       for (let i = newCart.length - 1; i >= 0; i--) {
         if (parentsToRemove <= 0) break;
         const item = newCart[i];
-        if (triggerIds.includes(String(item.id)) && (!item.isAutoPromo || item.promoLabel === 'OFERTA')) {
+        if (triggerIds.includes(normId(item.id)) && (!item.isAutoPromo || item.promoLabel === 'OFERTA')) {
           if (item.qty <= parentsToRemove) {
             parentsToRemove -= item.qty;
             newCart.splice(i, 1);
@@ -584,8 +622,12 @@ export const useClientCart = (
 
     try {
       const prev = cartRef.current;
+      const eligibleConfirmed = getEligibleConfirmedItems();
+      const combinedPrev = [...eligibleConfirmed, ...prev];
+      const productIdNorm = normId(product.id);
+
       const currentTotalQty = prev
-        .filter(item => String(item.id) === String(product.id) && item.status !== 'CANCELLED')
+        .filter(item => normId(item.id) === productIdNorm && item.status !== 'CANCELLED')
         .reduce((acc, item) => acc + item.qty, 0);
 
       if (product.controlarStock && currentTotalQty + 1 > product.stock) {
@@ -622,20 +664,16 @@ export const useClientCart = (
       if (activePromo) {
         const safeDiscountValue = Number(activePromo.discountValue || activePromo.discount_value || 0);
         safeActivePromo = { ...activePromo, discountValue: safeDiscountValue };
-
-        const applyList = parseIdArray(activePromo.applyToProducts || activePromo.apply_to_products);
-        const triggerIds = applyList.length > 0
-          ? applyList
-          : [String(activePromo.productId || activePromo.product_id)].filter(Boolean);
+        const triggerIds = getPromoTriggerIds(activePromo);
 
         if (activePromo.type === 'NTH_FIXED') {
-          if (triggerIds.includes(String(product.id))) {
-            const normalQtyInAccount = prev
-              .filter(p => triggerIds.includes(String(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED')
-              .reduce((a, b) => a + b.qty, 0);
-            const ghostQtyInAccount = prev
-              .filter(p => p.isAutoPromo && String(p.promoId) === String(activePromo.id) && p.promoLabel !== 'OFERTA' && p.status !== 'CANCELLED')
-              .reduce((a, b) => a + b.qty, 0);
+          if (triggerIds.includes(productIdNorm)) {
+            const normalQtyInAccount = combinedPrev
+              .filter(p => triggerIds.includes(normId(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED' && !p.isTransferred)
+              .reduce((a, b) => a + (Number(b.qty) || 1), 0);
+            const ghostQtyInAccount = combinedPrev
+              .filter(p => matchesGhostPromo(p, activePromo) && p.status !== 'CANCELLED' && !p.isTransferred)
+              .reduce((a, b) => a + (Number(b.qty) || 1), 0);
 
             const totalInCart = normalQtyInAccount + ghostQtyInAccount;
             const buyTotal = Number(activePromo.buyQty || activePromo.buy_qty || 2);
@@ -646,15 +684,19 @@ export const useClientCart = (
             }
           }
         } else if (activePromo.type === 'COMBO') {
-          if (triggerIds.includes(String(product.id)) && triggerIds.length > 0) {
+          if (triggerIds.includes(productIdNorm) && triggerIds.length > 0) {
             const currentBundles = Math.min(...triggerIds.map(id =>
-              prev.filter(p => String(p.id) === id && p.status !== 'CANCELLED').reduce((a, b) => a + b.qty, 0)
+              combinedPrev
+                .filter(p => normId(p.id) === id && p.status !== 'CANCELLED' && !p.isTransferred)
+                .reduce((a, b) => a + (Number(b.qty) || 1), 0)
             ));
 
             const triggerQtysAfter = {};
             triggerIds.forEach(id => {
-              let qty = prev.filter(p => String(p.id) === id && p.status !== 'CANCELLED').reduce((a, b) => a + b.qty, 0);
-              if (id === String(product.id)) qty += 1;
+              let qty = combinedPrev
+                .filter(p => normId(p.id) === id && p.status !== 'CANCELLED' && !p.isTransferred)
+                .reduce((a, b) => a + (Number(b.qty) || 1), 0);
+              if (id === productIdNorm) qty += 1;
               triggerQtysAfter[id] = qty;
             });
 
@@ -664,8 +706,8 @@ export const useClientCart = (
               isNthGhost = true;
               let otherItemsSum = 0;
               triggerIds.forEach(id => {
-                if (id !== String(product.id)) {
-                  const item = prev.find(p => String(p.id) === id && p.status !== 'CANCELLED');
+                if (id !== productIdNorm) {
+                  const item = combinedPrev.find(p => normId(p.id) === id && p.status !== 'CANCELLED' && !p.isTransferred);
                   if (item) otherItemsSum += Number(item.precioOriginal ?? item.precioUnitario ?? 0);
                 }
               });
@@ -753,22 +795,27 @@ export const useClientCart = (
         }
       }
 
+      const combinedAfter = [...eligibleConfirmed, ...newCart];
+
       if (activePromo && !isNthGhost) {
-        const applyList = parseIdArray(activePromo.applyToProducts || activePromo.apply_to_products);
-        const triggerIds = applyList.length > 0
-          ? applyList
-          : [String(activePromo.productId || activePromo.product_id)].filter(Boolean);
+        const triggerIds = getPromoTriggerIds(activePromo);
 
         if (activePromo.type === 'NxM') {
-          const normalQtyInAccount = newCart
-            .filter(p => triggerIds.includes(String(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED')
-            .reduce((a, b) => a + b.qty, 0);
+          const normalQtyInAccount = combinedAfter
+            .filter(p => triggerIds.includes(normId(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
 
           const pay = Number(activePromo.payQty || activePromo.pay_qty || 1);
           const buy = Number(activePromo.buyQty || activePromo.buy_qty || 2);
+          const rewardPerBundle = Math.max(1, buy - pay);
+          const expectedGhosts = Math.floor(normalQtyInAccount / pay) * rewardPerBundle;
 
-          if (normalQtyInAccount > 0 && normalQtyInAccount % pay === 0) {
-            const earnedGhosts = Math.max(1, buy - pay);
+          const currentGhosts = combinedAfter
+            .filter(p => matchesGhostPromo(p, activePromo) && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
+
+          if (normalQtyInAccount > 0 && normalQtyInAccount % pay === 0 && expectedGhosts > currentGhosts) {
+            const earnedGhosts = Math.min(rewardPerBundle, expectedGhosts - currentGhosts);
 
             if (triggerIds.length > 1) {
               rewardToTrigger = {
@@ -786,7 +833,7 @@ export const useClientCart = (
               );
 
               const existingGhostIdx = newCart.findIndex(p =>
-                p.cartItemId === ghostItem.cartItemId && p.isAutoPromo && String(p.promoId) === String(safeActivePromo.id) && p.status !== 'CANCELLED'
+                p.cartItemId === ghostItem.cartItemId && p.isAutoPromo && normId(p.promoId) === normId(safeActivePromo.id) && p.status !== 'CANCELLED'
               );
 
               if (existingGhostIdx !== -1) {
@@ -807,22 +854,22 @@ export const useClientCart = (
         } else if (activePromo.type === 'BOGO') {
           const reqQty = Number(activePromo.buyQty || activePromo.buy_qty || 1);
           const rewardQty = Number(activePromo.payQty || activePromo.pay_qty || 1);
-          const parsedRewards = parseIdArray(activePromo.rewardProducts || activePromo.reward_products);
+          const parsedRewards = parseIdArray(activePromo.rewardProducts || activePromo.reward_products).map(normId);
           const rewardIds = parsedRewards.length > 0 ? parsedRewards : triggerIds;
 
-          const totalTriggerQty = newCart
-            .filter(p => triggerIds.includes(String(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED')
-            .reduce((a, b) => a + b.qty, 0);
+          const totalTriggerQty = combinedAfter
+            .filter(p => triggerIds.includes(normId(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
 
           const bundles = Math.floor(totalTriggerQty / reqQty);
           const expectedGhosts = bundles * rewardQty;
 
-          const currentGhosts = newCart
-            .filter(p => p.isAutoPromo && String(p.promoId) === String(activePromo.id) && p.promoLabel !== 'OFERTA')
-            .reduce((a, b) => a + b.qty, 0);
+          const currentGhosts = combinedAfter
+            .filter(p => matchesGhostPromo(p, activePromo) && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
 
-          if (expectedGhosts > currentGhosts) {
-            const earnedGhosts = expectedGhosts - currentGhosts;
+          if (totalTriggerQty > 0 && totalTriggerQty % reqQty === 0 && expectedGhosts > currentGhosts) {
+            const earnedGhosts = Math.min(rewardQty, expectedGhosts - currentGhosts);
             rewardToTrigger = {
               promo: safeActivePromo,
               earnedGhosts,
@@ -837,12 +884,12 @@ export const useClientCart = (
             }
           }
         } else if (activePromo.type === 'NTH_FIXED') {
-          const normalQtyInAccount = newCart
-            .filter(p => triggerIds.includes(String(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED')
-            .reduce((a, b) => a + b.qty, 0);
-          const ghostQtyInAccount = newCart
-            .filter(p => p.isAutoPromo && String(p.promoId) === String(activePromo.id) && p.promoLabel !== 'OFERTA' && p.status !== 'CANCELLED')
-            .reduce((a, b) => a + b.qty, 0);
+          const normalQtyInAccount = combinedAfter
+            .filter(p => triggerIds.includes(normId(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
+          const ghostQtyInAccount = combinedAfter
+            .filter(p => matchesGhostPromo(p, activePromo) && p.status !== 'CANCELLED' && !p.isTransferred)
+            .reduce((a, b) => a + (Number(b.qty) || 1), 0);
 
           const totalInCart = normalQtyInAccount + ghostQtyInAccount;
           const buyTotal = Number(activePromo.buyQty || activePromo.buy_qty || 2);
@@ -886,24 +933,24 @@ export const useClientCart = (
 
       setCart(prevCart => {
         let modifiedCart = prevCart.map(item => {
-          const update = updates.find(u => String(u.id) === String(item.id));
+          const update = updates.find(u => normId(u.id) === normId(item.id));
           return update ? { ...item, stock: update.stock } : item;
         });
 
         for (const update of updates) {
-          const itemsOfProduct = modifiedCart.filter(i => String(i.id) === String(update.id) && i.status !== 'CANCELLED');
+          const itemsOfProduct = modifiedCart.filter(i => normId(i.id) === normId(update.id) && i.status !== 'CANCELLED');
           if (itemsOfProduct.length > 0 && itemsOfProduct[0].controlarStock) {
             let currentTotalQty = itemsOfProduct.reduce((sum, i) => sum + i.qty, 0);
 
             if (currentTotalQty > update.stock) {
               if (update.stock === 0) {
                 notificationsToFire.add(JSON.stringify({ msg: `Un producto de tu carrito se agotó y fue retirado.`, type: 'error' }));
-                modifiedCart = modifiedCart.filter(i => String(i.id) !== String(update.id));
+                modifiedCart = modifiedCart.filter(i => normId(i.id) !== normId(update.id));
               } else {
                 notificationsToFire.add(JSON.stringify({ msg: `Ajustamos la cantidad de un producto por disponibilidad de stock.`, type: 'warning' }));
                 for (let i = modifiedCart.length - 1; i >= 0; i--) {
                   const item = modifiedCart[i];
-                  if (String(item.id) === String(update.id)) {
+                  if (normId(item.id) === normId(update.id)) {
                     const excess = currentTotalQty - update.stock;
                     if (excess >= item.qty) {
                       currentTotalQty -= item.qty;
@@ -924,18 +971,16 @@ export const useClientCart = (
             const isPActive = rawActive === true || rawActive === 1 || rawActive === 'true' || rawActive === '1';
 
             if (isPActive) {
-              const applyList = parseIdArray(promo.applyToProducts || promo.apply_to_products);
-              const rewardList = parseIdArray(promo.rewardProducts || promo.reward_products);
-              const isTrigger = applyList.includes(String(update.id)) || String(promo.productId || promo.product_id) === String(update.id);
-              const isReward = rewardList.includes(String(update.id));
+              const isTrigger = getPromoTriggerIds(promo).includes(normId(update.id));
+              const isReward = parseIdArray(promo.rewardProducts || promo.reward_products).map(normId).includes(normId(update.id));
 
               if (isTrigger || isReward) {
                 const threshold = Number(promo.minStockThreshold || promo.min_stock_threshold || 0);
                 if (update.stock <= threshold) {
-                  setSuspendedPromos(prev => (!prev.find(p => p.id === promo.id) ? [...prev, promo] : prev));
+                  setSuspendedPromos(prev => (!prev.find(p => normId(p.id) === normId(promo.id)) ? [...prev, promo] : prev));
                   alertedPromosRef.current.add(promo.id);
                 } else {
-                  setSuspendedPromos(prev => prev.filter(p => p.id !== promo.id));
+                  setSuspendedPromos(prev => prev.filter(p => normId(p.id) !== normId(promo.id)));
                   alertedPromosRef.current.delete(promo.id);
                 }
               }
@@ -1050,21 +1095,18 @@ export const useClientCart = (
     });
   };
 
-  // Subtotal solo de productos físicos del carrito nuevo (sin descuentos globales de ticket)
   const cartPhysicalSubtotal = useMemo(() =>
     _cart
       .filter(item => !item.isVirtualDiscount && item.promoType !== 'TICKET_DISCOUNT' && item.status !== 'CANCELLED')
       .reduce((acc, item) => acc + ((item.precioUnitario || 0) * (item.qty || 0)), 0),
   [_cart]);
 
-  // Descuento de ticket desbloqueado en el carrito nuevo (negativo o 0)
   const cartTicketDiscount = useMemo(() =>
     _cart
       .filter(item => (item.isVirtualDiscount || item.promoType === 'TICKET_DISCOUNT') && item.status !== 'CANCELLED')
       .reduce((acc, item) => acc + ((item.precioUnitario || 0) * (item.qty || 1)), 0),
   [_cart]);
 
-  // Neto del carrito nuevo (productos físicos + descuento de ticket incremental)
   const totalCart = useMemo(() =>
     _cart.reduce((acc, item) => acc + ((item.precioUnitario || 0) * (item.qty || 0)), 0),
   [_cart]);

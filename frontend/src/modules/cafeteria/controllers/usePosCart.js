@@ -2,19 +2,55 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { getDefaultCustomizations } from '../utils/posHelpers.js';
 import { socket } from '../../../api/socket.js';
-import api from '../../../api/client.js'; 
+import api from '../../../api/client.js';
 
 const parseValidDays = (daysData) => {
   if (!daysData) return [];
   if (Array.isArray(daysData)) return daysData.map(Number);
   if (typeof daysData === 'string') {
-    try { 
-      return JSON.parse(daysData).map(Number); 
-    } catch (e) { 
-      return daysData.replace(/[\[\]]/g, '').split(',').map(n => Number(n.trim())); 
+    try {
+      return JSON.parse(daysData).map(Number);
+    } catch (e) {
+      return daysData.replace(/[\[\]]/g, '').split(',').map(n => Number(n.trim()));
     }
   }
   return [];
+};
+
+const parseIdArray = (data) => {
+  if (!data) return [];
+  if (Array.isArray(data)) return data.map(String).filter(Boolean);
+  if (typeof data === 'string') {
+    try {
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed)) return parsed.map(String).filter(Boolean);
+    } catch (e) {
+      return data
+        .replace(/[\[\]"']/g, '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+};
+
+const getPromoTriggerIds = (promo) => {
+  if (!promo) return [];
+  const applyList = parseIdArray(promo.applyToProducts || promo.apply_to_products);
+  if (applyList.length > 0) return applyList;
+  const single = promo.productId || promo.product_id;
+  return single ? [String(single)] : [];
+};
+
+const matchesGhostPromo = (item, promo) => {
+  if (!item?.isAutoPromo || item.isVirtualDiscount || item.promoLabel === 'OFERTA' || !promo) return false;
+  if (item.promoId) return String(item.promoId) === String(promo.id);
+  // Respaldo para premios ya enviados a cocina antes de guardar promoId en BD
+  const triggerIds = getPromoTriggerIds(promo);
+  const rewardIds = parseIdArray(promo.rewardProducts || promo.reward_products);
+  const validIds = new Set([...triggerIds, ...rewardIds]);
+  return validIds.has(String(item.id));
 };
 
 const formatAccountDisplayName = (str) => {
@@ -70,15 +106,15 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         console.error("Error cargando promociones:", error);
       }
     };
-    
+
     fetchPromos();
-    const handlePromoUpdate = () => fetchPromos(); 
-    
+    const handlePromoUpdate = () => fetchPromos();
+
     socket.on('menu:promotions_updated', handlePromoUpdate);
     socket.on('promotion_created', handlePromoUpdate);
     socket.on('promotion_updated', handlePromoUpdate);
     socket.on('promotion_deleted', handlePromoUpdate);
-    
+
     return () => {
       socket.off('menu:promotions_updated', handlePromoUpdate);
       socket.off('promotion_created', handlePromoUpdate);
@@ -102,16 +138,14 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       if (validDaysAsNumbers.length > 0 && !validDaysAsNumbers.includes(today)) return false;
 
       const pIdStr = String(productId);
-      const matchesSingle = String(p.productId || p.product_id) === pIdStr;
-      const matchesMulti = Array.isArray(p.applyToProducts) && p.applyToProducts.map(String).includes(pIdStr);
-
-      return matchesSingle || matchesMulti;
+      const triggerIds = getPromoTriggerIds(p);
+      return triggerIds.includes(pIdStr);
     });
 
     if (!promo) return null;
-    
+
     if (controlarStock && currentStock !== null) {
-      if (currentStock <= 0) return null; 
+      if (currentStock <= 0) return null;
     }
     return promo;
   };
@@ -120,6 +154,17 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
     return cartState
       .filter(p => p.id === productId && !p.enviadoCocina && p.status !== 'CANCELLED')
       .reduce((acc, item) => acc + item.qty, 0);
+  };
+
+  // Elegibilidad estricta: misma cuenta SIN PAGAR, activo, NO movido/unido, SIN importar si ya fue enviado a cocina
+  const isEligiblePromoItem = (item, targetCuenta, paidAccounts = []) => {
+    const acc = item.cuenta || 'General';
+    if (acc !== (targetCuenta || 'General')) return false;
+    if (paidAccounts.includes(acc)) return false;
+    if (item.status === 'CANCELLED') return false;
+    if (item.isVirtualDiscount) return false;
+    if (item.isTransferred) return false;
+    return true;
   };
 
   const claimPromoReward = (baseProduct, promo, cuenta, qty) => {
@@ -132,24 +177,24 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         return parseFloat(promo.discountValue || promo.discount_value || 0);
       } else if (promo.type === 'NTH_FIXED') {
         const rawDiscount = parseFloat(promo.discountValue || promo.discount_value || 0);
-        return Math.max(0, ghostOriginalPrice - rawDiscount); 
+        return Math.max(0, ghostOriginalPrice - rawDiscount);
       }
-      return 0; 
+      return 0;
     })();
 
     const promoLabelStr = finalPromoPrice === 0 ? 'GRATIS' : 'PROMO';
 
     setCart(prev => {
       const newCart = [...prev];
-      const existingGhostIdx = newCart.findIndex(p => 
-        p.id === baseProduct.id && (p.cuenta || 'General') === (cuenta || 'General') && 
-        p.isAutoPromo && p.promoId === promo.id && 
+      const existingGhostIdx = newCart.findIndex(p =>
+        p.id === baseProduct.id && (p.cuenta || 'General') === (cuenta || 'General') &&
+        p.isAutoPromo && String(p.promoId) === String(promo.id) &&
         !p.enviadoCocina && p.status !== 'CANCELLED'
       );
 
       if (existingGhostIdx !== -1) {
-        newCart[existingGhostIdx] = { 
-          ...newCart[existingGhostIdx], 
+        newCart[existingGhostIdx] = {
+          ...newCart[existingGhostIdx],
           qty: newCart[existingGhostIdx].qty + qty,
           preparaciones: [...newCart[existingGhostIdx].preparaciones, ...Array(qty).fill(finalDetails)]
         };
@@ -189,36 +234,53 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
     const currentPaidAccounts = cuentasPagadasRef.current || cuentasPagadasReales || [];
 
     let cleanCart = [...cartState];
-    const promoGroups = {}; 
+    const promoGroups = {};
 
     cleanCart.forEach(item => {
-      if (item.status === 'CANCELLED' || item.enviadoCocina || item.isTransferred || item.isVirtualDiscount) return;
-      
-      let activePromo = null;
-      if (item.isAutoPromo && item.promoId) {
-        activePromo = activePromosList.find(p => p.id === item.promoId);
-      } else {
-        activePromo = getActivePromo(item.id, item.stock, item.controlarStock);
+      const itemCuenta = item.cuenta || 'General';
+      // Suman todos los ítems de cuentas SIN pagar (enviados a cocina o nuevos), excepto cancelados o transferidos
+      if (
+        item.status === 'CANCELLED' ||
+        item.isTransferred ||
+        item.isVirtualDiscount ||
+        currentPaidAccounts.includes(itemCuenta)
+      ) {
+        return;
       }
-      
+
+      let activePromo = null;
+      if (item.isAutoPromo && item.promoLabel !== 'OFERTA') {
+        activePromo =
+          (item.promoId && activePromosList.find(p => String(p.id) === String(item.promoId))) ||
+          activePromosList.find(
+            p => ['NxM', 'BOGO', 'NTH_FIXED', 'COMBO'].includes(p.type) && matchesGhostPromo(item, p)
+          );
+      } else {
+        activePromo = getActivePromo(
+          item.id,
+          item.enviadoCocina ? null : item.stock,
+          item.enviadoCocina ? false : item.controlarStock
+        );
+      }
+
       if (activePromo && ['NxM', 'BOGO', 'NTH_FIXED', 'COMBO'].includes(activePromo.type)) {
-        const itemCuenta = item.cuenta || 'General';
         const key = `${activePromo.id}::${itemCuenta}`;
-        if (!promoGroups[key]) promoGroups[key] = { normalQty: 0, triggerQtys: {}, ghosts: [], activePromo, cuenta: itemCuenta };
-        
-        if (item.isAutoPromo && item.promoId === activePromo.id) {
+        if (!promoGroups[key]) {
+          promoGroups[key] = { normalQty: 0, triggerQtys: {}, ghosts: [], activePromo, cuenta: itemCuenta };
+        }
+
+        if (item.isAutoPromo && matchesGhostPromo(item, activePromo)) {
           promoGroups[key].ghosts.push(item);
           if (activePromo.type === 'COMBO') {
-            promoGroups[key].triggerQtys[item.id] = (promoGroups[key].triggerQtys[item.id] || 0) + item.qty;
+            promoGroups[key].triggerQtys[String(item.id)] =
+              (promoGroups[key].triggerQtys[String(item.id)] || 0) + item.qty;
           }
         } else if (!item.isAutoPromo || item.promoLabel === 'OFERTA') {
-          const isTrigger = Array.isArray(activePromo.applyToProducts) 
-            ? activePromo.applyToProducts.map(String).includes(String(item.id))
-            : String(activePromo.productId || activePromo.product_id) === String(item.id);
-          
-          if (isTrigger) {
+          const triggerIds = getPromoTriggerIds(activePromo);
+          if (triggerIds.includes(String(item.id))) {
             promoGroups[key].normalQty += item.qty;
-            promoGroups[key].triggerQtys[item.id] = (promoGroups[key].triggerQtys[item.id] || 0) + item.qty;
+            promoGroups[key].triggerQtys[String(item.id)] =
+              (promoGroups[key].triggerQtys[String(item.id)] || 0) + item.qty;
           }
         }
       }
@@ -226,32 +288,28 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
 
     Object.values(promoGroups).forEach(group => {
       let expectedGhosts = 0;
+      const triggerIds = getPromoTriggerIds(group.activePromo);
 
       if (group.activePromo.type === 'NxM') {
-        const pay = Number(group.activePromo.payQty || 1);
-        const buy = Number(group.activePromo.buyQty || 2);
-        expectedGhosts = Math.floor(group.normalQty / pay) * (buy - pay);
+        const pay = Number(group.activePromo.payQty || group.activePromo.pay_qty || 1);
+        const buy = Number(group.activePromo.buyQty || group.activePromo.buy_qty || 2);
+        expectedGhosts = Math.floor(group.normalQty / pay) * Math.max(1, buy - pay);
       } else if (group.activePromo.type === 'BOGO') {
-        const triggerIds = Array.isArray(group.activePromo.applyToProducts) && group.activePromo.applyToProducts.length > 0 
-          ? group.activePromo.applyToProducts.map(String) 
-          : [String(group.activePromo.productId || group.activePromo.product_id)];
-        
-        const buyReq = Number(group.activePromo.buyQty || 1);
-        const rewardGiven = Number(group.activePromo.payQty || 1);
-        
+        const buyReq = Number(group.activePromo.buyQty || group.activePromo.buy_qty || 1);
+        const rewardGiven = Number(group.activePromo.payQty || group.activePromo.pay_qty || 1);
+
         if (triggerIds.length > 0) {
           const totalTriggerQty = triggerIds.reduce((sum, tId) => sum + (group.triggerQtys[tId] || 0), 0);
           const bundles = Math.floor(totalTriggerQty / buyReq);
           expectedGhosts = bundles * rewardGiven;
         }
       } else if (group.activePromo.type === 'NTH_FIXED') {
-        const buyTotal = Number(group.activePromo.buyQty || 2);
+        const buyTotal = Number(group.activePromo.buyQty || group.activePromo.buy_qty || 2);
         const normalReq = Math.max(1, buyTotal - 1);
         if (normalReq > 0) {
           expectedGhosts = Math.floor(group.normalQty / normalReq);
         }
       } else if (group.activePromo.type === 'COMBO') {
-        const triggerIds = Array.isArray(group.activePromo.applyToProducts) ? group.activePromo.applyToProducts.map(String) : [];
         if (triggerIds.length > 0) {
           expectedGhosts = Math.min(...triggerIds.map(id => group.triggerQtys[id] || 0));
         }
@@ -259,16 +317,25 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
 
       const currentGhostQty = group.ghosts.reduce((sum, g) => sum + g.qty, 0);
 
+      // Si sobran premios respecto al total (enviado + nuevo), solo podar los que aún no salen a cocina
       if (currentGhostQty > expectedGhosts) {
         let toRemove = currentGhostQty - expectedGhosts;
         for (let i = cleanCart.length - 1; i >= 0; i--) {
           const item = cleanCart[i];
-          if (item.isAutoPromo && item.promoId === group.activePromo.id && String(item.cuenta || 'General') === String(group.cuenta) && !item.enviadoCocina) {
+          if (
+            matchesGhostPromo(item, group.activePromo) &&
+            String(item.cuenta || 'General') === String(group.cuenta) &&
+            !item.enviadoCocina
+          ) {
             if (item.qty <= toRemove) {
               toRemove -= item.qty;
               cleanCart.splice(i, 1);
             } else {
-              cleanCart[i] = { ...item, qty: item.qty - toRemove, preparaciones: item.preparaciones.slice(0, item.qty - toRemove) };
+              cleanCart[i] = {
+                ...item,
+                qty: item.qty - toRemove,
+                preparaciones: item.preparaciones.slice(0, item.qty - toRemove)
+              };
               toRemove = 0;
             }
           }
@@ -277,7 +344,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       }
     });
 
-    // 🔥 EL JEFE FINAL: EVALUACIÓN DE ÚLTIMA MILLA ESTRICTAMENTE POR CUENTA INDIVIDUAL (TICKET_DISCOUNT)
+    // EVALUACIÓN DE ÚLTIMA MILLA ESTRICTAMENTE POR CUENTA INDIVIDUAL (TICKET_DISCOUNT)
     const ticketPromos = activePromosList.filter(p => {
       const rawActive = p.isActive ?? p.is_active ?? p.status;
       const isActive = rawActive === true || rawActive === 1 || rawActive === 'true' || rawActive === '1';
@@ -338,7 +405,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         return;
       }
 
-      // 2. Evaluar promoción activa (mantiene el descuento visible también recién cobrada en Express/Salón/Llevar)
+      // 2. Evaluar promoción activa (incluye ítems movidos/unidos según la regla de negocio)
       const qualifyingPromos = ticketPromos
         .filter(p => subtotalCuenta > 0 && subtotalCuenta >= Number(p.minTicketAmount || p.min_ticket_amount || 0))
         .sort((a, b) => Number(b.minTicketAmount || b.min_ticket_amount || 0) - Number(a.minTicketAmount || a.min_ticket_amount || 0));
@@ -348,7 +415,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       if (bestTicketPromo && itemsCuenta.length > 0) {
         const rawDiscount = Number(bestTicketPromo.discountValue || bestTicketPromo.discount_value || 0);
         const isPercentage = bestTicketPromo.discountType === 'PERCENTAGE';
-        
+
         let finalDiscountPrice = isPercentage ? (subtotalCuenta * (rawDiscount / 100)) : rawDiscount;
         finalDiscountPrice = -Math.min(subtotalCuenta, Math.abs(finalDiscountPrice));
 
@@ -400,7 +467,6 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
     });
   };
 
-  // 🔥 FIX CLAVE: Re-evaluar el carrito apenas terminen de cargar las promociones del backend o cambien cuentas pagadas
   useEffect(() => {
     _setCart(prev => {
       if (!prev || prev.length === 0) return prev;
@@ -408,14 +474,14 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       cartRef.current = synced;
       return synced;
     });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promotions, cuentasPagadasReales]);
 
   const checkRuptureAndExecute = (actionToCalculateNextCart, explicitlyDeletedGhost = false) => {
     setCart(prev => {
       const rawNextCart = actionToCalculateNextCart(prev);
       const syncedNextCart = syncPromotions(rawNextCart);
-      
+
       const ghostLabels = ['GRATIS', 'PROMO', 'DESCUENTO EXTRA'];
       const prevGhosts = prev.filter(p => p.isAutoPromo && ghostLabels.includes(p.promoLabel)).reduce((sum, p) => sum + p.qty, 0);
       const nextGhosts = syncedNextCart.filter(p => p.isAutoPromo && ghostLabels.includes(p.promoLabel)).reduce((sum, p) => sum + p.qty, 0);
@@ -426,18 +492,18 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
           message: `Al reducir o eliminar este artículo, se romperá una promoción y perderás un beneficio asociado. ¿Deseas continuar?`,
           onConfirm: () => {
             cartRef.current = syncedNextCart;
-            _setCart(syncedNextCart); 
+            _setCart(syncedNextCart);
             setPromoWarning({ isOpen: false, message: '', onConfirm: null, onCancel: null });
           },
           onCancel: () => setPromoWarning({ isOpen: false, message: '', onConfirm: null, onCancel: null })
         });
-        return prev; 
+        return prev;
       }
       return rawNextCart;
     });
   };
 
-  // 🔥 GUARDIÁN 1: RUPTURA DE PROMOCIÓN AL MOVER UN PRODUCTO INDIVIDUAL ENTRE CUENTAS
+  // GUARDIÁN 1: RUPTURA DE PROMOCIÓN AL MOVER UN PRODUCTO INDIVIDUAL ENTRE CUENTAS
   const checkAndExecuteMove = (item, targetCuenta, qtyToMove, onProceed, onCancelCallback) => {
     const sourceCuenta = item.cuenta || 'General';
     if (sourceCuenta === targetCuenta) {
@@ -464,60 +530,82 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       p => (p.cuenta || 'General') === sourceCuenta && p.status !== 'CANCELLED' && !p.isVirtualDiscount
     );
 
-    const sourceGhosts = sourceAccountItems.filter(p => p.isAutoPromo && p !== item);
+    const sourceGhosts = sourceAccountItems.filter(
+      p => p.isAutoPromo && p.promoLabel !== 'OFERTA' && p !== item
+    );
 
+    // Agrupamos premios por promoción para validar el total (enviados + nuevos) sin depender de la ronda
+    const ghostsByPromoKey = new Map();
     sourceGhosts.forEach(ghost => {
-      const promoDef = activePromosList.find(p => (ghost.promoId && String(p.id) === String(ghost.promoId))) 
-        || getActivePromo(ghost.id, ghost.stock, ghost.controlarStock);
+      const promoDef =
+        (ghost.promoId && activePromosList.find(p => String(p.id) === String(ghost.promoId))) ||
+        activePromosList.find(
+          p => ['NxM', 'BOGO', 'NTH_FIXED', 'COMBO'].includes(p.type) && matchesGhostPromo(ghost, p)
+        ) ||
+        getActivePromo(ghost.id);
 
-      const triggerIds = promoDef
-        ? (Array.isArray(promoDef.applyToProducts) && promoDef.applyToProducts.length > 0
-            ? promoDef.applyToProducts.map(String)
-            : [String(promoDef.productId || promoDef.product_id || ghost.id)])
-        : [String(ghost.id)];
+      const promoKey = promoDef ? String(promoDef.id) : `LEGACY_${ghost.id}`;
+      if (!ghostsByPromoKey.has(promoKey)) {
+        ghostsByPromoKey.set(promoKey, { promoDef, ghosts: [] });
+      }
+      ghostsByPromoKey.get(promoKey).ghosts.push(ghost);
+    });
 
-      if (!triggerIds.includes(String(item.id))) return;
+    const isMovedItemEligibleTrigger = !item.isAutoPromo && !item.isTransferred;
+
+    ghostsByPromoKey.forEach(({ promoDef, ghosts }) => {
+      const triggerIds = promoDef ? getPromoTriggerIds(promoDef) : [String(ghosts[0]?.id)];
+      if (!triggerIds.includes(String(item.id)) || !isMovedItemEligibleTrigger) return;
 
       const currentTriggerQty = sourceAccountItems
-        .filter(p => triggerIds.includes(String(p.id)) && !p.isAutoPromo && Boolean(p.enviadoCocina) === Boolean(ghost.enviadoCocina))
+        .filter(p => triggerIds.includes(String(p.id)) && (!p.isAutoPromo || p.promoLabel === 'OFERTA') && !p.isTransferred)
         .reduce((sum, p) => sum + p.qty, 0);
 
-      const remainingTriggerQty = Math.max(0, currentTriggerQty - (!item.isAutoPromo ? qtyToMove : 0));
+      const remainingTriggerQty = Math.max(0, currentTriggerQty - qtyToMove);
+      const totalGhostQty = ghosts.reduce((sum, g) => sum + g.qty, 0);
 
       let supportedGhostsAfter = 0;
-      const pType = promoDef?.type || ghost.promoType || 'NxM';
+      const pType = promoDef?.type || ghosts[0]?.promoType || 'NxM';
 
       if (pType === 'NxM') {
-        const pay = Number(promoDef?.payQty || 1);
-        const buy = Number(promoDef?.buyQty || 2);
+        const pay = Number(promoDef?.payQty || promoDef?.pay_qty || 1);
+        const buy = Number(promoDef?.buyQty || promoDef?.buy_qty || 2);
         supportedGhostsAfter = Math.floor(remainingTriggerQty / pay) * Math.max(1, buy - pay);
       } else if (pType === 'BOGO') {
-        const buyReq = Number(promoDef?.buyQty || 1);
-        const rewardGiven = Number(promoDef?.payQty || 1);
+        const buyReq = Number(promoDef?.buyQty || promoDef?.buy_qty || 1);
+        const rewardGiven = Number(promoDef?.payQty || promoDef?.pay_qty || 1);
         supportedGhostsAfter = Math.floor(remainingTriggerQty / buyReq) * rewardGiven;
       } else if (pType === 'NTH_FIXED') {
-        const buyTotal = Number(promoDef?.buyQty || 2);
+        const buyTotal = Number(promoDef?.buyQty || promoDef?.buy_qty || 2);
         const normalReq = Math.max(1, buyTotal - 1);
         supportedGhostsAfter = Math.floor(remainingTriggerQty / normalReq);
       } else if (pType === 'COMBO') {
         const minTriggerAfter = Math.min(...triggerIds.map(tId => {
           const totalOfTId = sourceAccountItems
-            .filter(p => String(p.id) === tId && Boolean(p.enviadoCocina) === Boolean(ghost.enviadoCocina))
+            .filter(p => String(p.id) === tId && !p.isTransferred)
             .reduce((sum, p) => sum + p.qty, 0);
           return String(item.id) === tId ? Math.max(0, totalOfTId - qtyToMove) : totalOfTId;
         }));
         supportedGhostsAfter = minTriggerAfter;
       }
 
-      if (ghost.qty > supportedGhostsAfter) {
-        const qtyBroken = ghost.qty - supportedGhostsAfter;
-        const promoTitle = promoDef?.name || ghost.promoLabel || `Promoción en ${ghost.nombre}`;
+      if (totalGhostQty > supportedGhostsAfter) {
+        let excessToBreak = totalGhostQty - supportedGhostsAfter;
+        const promoTitle = promoDef?.name || ghosts[0]?.promoLabel || `Promoción en ${ghosts[0]?.nombre}`;
         brokenPromoNames.add(promoTitle);
 
-        if (ghost.enviadoCocina && ghost.backendItemId) {
-          revokePromos.push({ itemId: ghost.backendItemId, qtyToRevoke: qtyBroken });
-        } else if (!ghost.enviadoCocina) {
-          unsentGhostsToRevert.push({ ghostRef: ghost, qtyToRevert: qtyBroken });
+        // Priorizamos revertir premios que aún no salen a cocina antes de tocar los enviados
+        const orderedGhosts = [...ghosts].sort((a, b) => Number(Boolean(a.enviadoCocina)) - Number(Boolean(b.enviadoCocina)));
+
+        for (const ghost of orderedGhosts) {
+          if (excessToBreak <= 0) break;
+          const qtyBroken = Math.min(ghost.qty, excessToBreak);
+          if (ghost.enviadoCocina && ghost.backendItemId) {
+            revokePromos.push({ itemId: ghost.backendItemId, qtyToRevoke: qtyBroken });
+          } else if (!ghost.enviadoCocina) {
+            unsentGhostsToRevert.push({ ghostRef: ghost, qtyToRevert: qtyBroken });
+          }
+          excessToBreak -= qtyBroken;
         }
       }
     });
@@ -606,7 +694,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
     executeWithRevert();
   };
 
-  // 🔥 GUARDIÁN 2: RUPTURA DE PROMOCIÓN AL UNIR CUENTAS COMPLETAS
+  // GUARDIÁN 2: RUPTURA DE PROMOCIÓN AL UNIR CUENTAS COMPLETAS
   const checkAndExecuteMerge = (sourceCuenta, targetCuenta, onProceed, onCancelCallback) => {
     if (!sourceCuenta || !targetCuenta || sourceCuenta === targetCuenta) {
       if (onCancelCallback) onCancelCallback();
@@ -620,7 +708,6 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
 
     const brokenPromoNames = new Set();
 
-    // 1. Detectar promociones de artículos activas en la cuenta origen (se revocarán al moverse)
     const sourcePromoItems = currentCart.filter(
       p => (p.cuenta || 'General') === sourceCuenta && p.status !== 'CANCELLED' && p.isAutoPromo && !p.isVirtualDiscount
     );
@@ -631,7 +718,6 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       brokenPromoNames.add(promoDef?.name || item.promoLabel || `Promoción en ${item.nombre}`);
     });
 
-    // 2. Detectar si ambas cuentas tenían Descuento por Ticket por separado (al unirlas solo quedará 1 descuento por cuenta)
     const sourceTicketDiscount = currentCart.find(
       p => (p.cuenta || 'General') === sourceCuenta && (p.isVirtualDiscount || p.promoType === 'TICKET_DISCOUNT')
     );
@@ -669,23 +755,25 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
 
     try {
       const targetCuenta = forceCuenta || cuentaActiva || 'General';
-      if (cuentasPagadasReales.includes(targetCuenta)) {
+      const currentPaidAccounts = cuentasPagadasRef.current || cuentasPagadasReales || [];
+
+      if (currentPaidAccounts.includes(targetCuenta)) {
         if (triggerNotification) triggerNotification(`La cuenta "${targetCuenta}" está sellada.`, 'error');
-        return false; 
+        return false;
       }
 
       if (productWithDetails.controlarStock) {
         const currentUnsent = getUnsentQtyOfProduct(_cart, productWithDetails.id);
         if (currentUnsent + 1 > productWithDetails.stock) {
-          return false; 
+          return false;
         }
       }
 
       const activePromo = getActivePromo(productWithDetails.id, productWithDetails.stock, productWithDetails.controlarStock);
-      
+
       let finalDetails = productWithDetails.detalles || {};
       let finalPrice = parseFloat(productWithDetails.precioFinal || productWithDetails.precioBase || productWithDetails.precio || 0);
-      
+
       if (!productWithDetails.detalles) {
         const defaultCustoms = getDefaultCustomizations(productWithDetails);
         if (defaultCustoms) {
@@ -700,15 +788,13 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
       let successNotification = null;
 
       setCart(prev => {
-        const isEligiblePromoTrigger = (p) => 
-          (p.cuenta || 'General') === targetCuenta && 
-          p.status !== 'CANCELLED' && 
-          !p.enviadoCocina && 
-          !p.isTransferred;
+        // Suman los productos de esta cuenta SIN pagar (ya enviados a cocina o nuevos), excluyendo transferidos/unidos
+        const isEligiblePromoTrigger = (p) =>
+          isEligiblePromoItem(p, targetCuenta, currentPaidAccounts);
 
         const detailStr = JSON.stringify(finalDetails);
         let newCart = [...prev];
-        
+
         let isNthGhost = false;
         let finalPromoPrice = 0;
         let safeActivePromo = null;
@@ -716,47 +802,43 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         if (activePromo) {
           const safeDiscountValue = Number(activePromo.discountValue || activePromo.discount_value || 0);
           safeActivePromo = { ...activePromo, discountValue: safeDiscountValue };
+          const triggerIds = getPromoTriggerIds(activePromo);
 
           if (activePromo.type === 'NTH_FIXED') {
-            const triggerIds = Array.isArray(activePromo.applyToProducts) && activePromo.applyToProducts.length > 0 
-              ? activePromo.applyToProducts.map(String) 
-              : [String(activePromo.productId || activePromo.product_id)];
-
             if (triggerIds.includes(String(productWithDetails.id))) {
-              const normalQtyInAccount = prev.filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && !p.isAutoPromo).reduce((a, b) => a + b.qty, 0);
-              const ghostQtyInAccount = prev.filter(p => p.isAutoPromo && p.promoId === activePromo.id && isEligiblePromoTrigger(p)).reduce((a, b) => a + b.qty, 0);
-              
+              const normalQtyInAccount = prev
+                .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && (!p.isAutoPromo || p.promoLabel === 'OFERTA'))
+                .reduce((a, b) => a + b.qty, 0);
+              const ghostQtyInAccount = prev
+                .filter(p => isEligiblePromoTrigger(p) && matchesGhostPromo(p, activePromo))
+                .reduce((a, b) => a + b.qty, 0);
+
               const totalInCart = normalQtyInAccount + ghostQtyInAccount;
-              const buyTotal = Number(activePromo.buyQty || 2);
+              const buyTotal = Number(activePromo.buyQty || activePromo.buy_qty || 2);
 
               if ((totalInCart + 1) % buyTotal === 0) {
                 isNthGhost = true;
                 finalPromoPrice = Math.max(0, finalPrice - safeDiscountValue);
               }
             }
-          } 
-          else if (activePromo.type === 'COMBO') {
-            const triggerIds = Array.isArray(activePromo.applyToProducts) && activePromo.applyToProducts.length > 0 
-              ? activePromo.applyToProducts.map(String) 
-              : [];
-
-            if (triggerIds.includes(String(productWithDetails.id))) {
-              const currentBundles = Math.min(...triggerIds.map(id => 
-                prev.filter(p => String(p.id) === id && isEligiblePromoTrigger(p)).reduce((a,b)=>a+b.qty, 0)
+          } else if (activePromo.type === 'COMBO') {
+            if (triggerIds.includes(String(productWithDetails.id)) && triggerIds.length > 0) {
+              const currentBundles = Math.min(...triggerIds.map(id =>
+                prev.filter(p => String(p.id) === id && isEligiblePromoTrigger(p)).reduce((a, b) => a + b.qty, 0)
               ));
 
               const triggerQtysAfter = {};
               triggerIds.forEach(id => {
-                let qty = prev.filter(p => String(p.id) === id && isEligiblePromoTrigger(p)).reduce((a,b)=>a+b.qty, 0);
+                let qty = prev.filter(p => String(p.id) === id && isEligiblePromoTrigger(p)).reduce((a, b) => a + b.qty, 0);
                 if (id === String(productWithDetails.id)) qty += 1;
                 triggerQtysAfter[id] = qty;
               });
-              
+
               const newBundles = Math.min(...triggerIds.map(id => triggerQtysAfter[id]));
 
               if (newBundles > currentBundles) {
                 isNthGhost = true;
-                
+
                 let otherItemsSum = 0;
                 triggerIds.forEach(id => {
                   if (id !== String(productWithDetails.id)) {
@@ -778,31 +860,31 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         }
 
         if (isNthGhost) {
-          const ghostIndex = newCart.findIndex(p => 
-            p.id === productWithDetails.id && 
-            Number(p.precio).toFixed(2) === Number(finalPromoPrice).toFixed(2) && 
-            (p.cuenta || 'General') === targetCuenta && 
-            !!p.isTakeaway === !!productWithDetails.isTakeaway && 
-            p.isAutoPromo && 
-            p.promoId === safeActivePromo.id &&
-            !p.enviadoCocina && 
+          const ghostIndex = newCart.findIndex(p =>
+            p.id === productWithDetails.id &&
+            Number(p.precio).toFixed(2) === Number(finalPromoPrice).toFixed(2) &&
+            (p.cuenta || 'General') === targetCuenta &&
+            !!p.isTakeaway === !!productWithDetails.isTakeaway &&
+            p.isAutoPromo &&
+            String(p.promoId) === String(safeActivePromo.id) &&
+            !p.enviadoCocina &&
             p.preparaciones.every(prep => JSON.stringify(prep) === detailStr)
           );
 
           if (ghostIndex !== -1) {
             newCart[ghostIndex] = { ...newCart[ghostIndex], qty: newCart[ghostIndex].qty + 1, preparaciones: [...newCart[ghostIndex].preparaciones, finalDetails] };
           } else {
-            newCart.push({ 
-              ...productWithDetails, 
-              precioOriginal: finalPrice, 
-              precio: finalPromoPrice, 
-              qty: 1, 
-              preparaciones: [finalDetails], 
-              enviadoCocina: false, 
-              status: 'ACTIVE', 
-              cuenta: targetCuenta, 
-              isTakeaway: productWithDetails.isTakeaway || false, 
-              requiereCocina: productWithDetails.requiereCocina !== false, 
+            newCart.push({
+              ...productWithDetails,
+              precioOriginal: finalPrice,
+              precio: finalPromoPrice,
+              qty: 1,
+              preparaciones: [finalDetails],
+              enviadoCocina: false,
+              status: 'ACTIVE',
+              cuenta: targetCuenta,
+              isTakeaway: productWithDetails.isTakeaway || false,
+              requiereCocina: productWithDetails.requiereCocina !== false,
               isAutoPromo: true,
               promoLabel: finalPromoPrice === 0 ? 'GRATIS' : 'PROMO',
               promoId: safeActivePromo.id,
@@ -813,40 +895,45 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
             successNotification = `Promo: ¡${productWithDetails.nombre} añadido con descuento a $${finalPromoPrice.toFixed(2)}!`;
           }
         } else {
-          const index = newCart.findIndex(p => 
-            p.id === productWithDetails.id && Number(p.precio).toFixed(2) === Number(finalPrice).toFixed(2) && !p.enviadoCocina && 
-            (p.cuenta || 'General') === targetCuenta && !!p.isTakeaway === !!productWithDetails.isTakeaway && 
-            (!p.isAutoPromo || p.promoLabel === 'OFERTA') && 
+          const index = newCart.findIndex(p =>
+            p.id === productWithDetails.id && Number(p.precio).toFixed(2) === Number(finalPrice).toFixed(2) && !p.enviadoCocina &&
+            (p.cuenta || 'General') === targetCuenta && !!p.isTakeaway === !!productWithDetails.isTakeaway &&
+            (!p.isAutoPromo || p.promoLabel === 'OFERTA') &&
+            !p.isTransferred &&
             p.preparaciones.every(prep => JSON.stringify(prep) === detailStr)
           );
 
           if (index !== -1) {
             newCart[index] = { ...newCart[index], qty: newCart[index].qty + 1, preparaciones: [...newCart[index].preparaciones, finalDetails] };
           } else {
-            newCart.push({ 
-              ...productWithDetails, precio: finalPrice, qty: 1, preparaciones: [finalDetails], 
-              enviadoCocina: false, status: 'ACTIVE', cuenta: targetCuenta, 
-              isTakeaway: productWithDetails.isTakeaway || false, requiereCocina: productWithDetails.requiereCocina !== false, 
+            newCart.push({
+              ...productWithDetails, precio: finalPrice, qty: 1, preparaciones: [finalDetails],
+              enviadoCocina: false, status: 'ACTIVE', cuenta: targetCuenta,
+              isTakeaway: productWithDetails.isTakeaway || false, requiereCocina: productWithDetails.requiereCocina !== false,
               isAutoPromo: false
             });
           }
         }
 
         if (activePromo && !isNthGhost) {
-          const triggerIds = Array.isArray(activePromo.applyToProducts) && activePromo.applyToProducts.length > 0 
-            ? activePromo.applyToProducts.map(String) 
-            : [String(activePromo.productId || activePromo.product_id)];
+          const triggerIds = getPromoTriggerIds(activePromo);
 
           if (activePromo.type === 'NxM') {
             const normalQtyInAccount = newCart
-              .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && !p.isAutoPromo)
+              .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && (!p.isAutoPromo || p.promoLabel === 'OFERTA'))
               .reduce((a, b) => a + b.qty, 0);
 
-            const pay = Number(activePromo.payQty || 1);
-            const buy = Number(activePromo.buyQty || 2);
-            
-            if (normalQtyInAccount > 0 && normalQtyInAccount % pay === 0) {
-              const earnedGhosts = buy - pay;
+            const pay = Number(activePromo.payQty || activePromo.pay_qty || 1);
+            const buy = Number(activePromo.buyQty || activePromo.buy_qty || 2);
+            const rewardPerBundle = Math.max(1, buy - pay);
+            const expectedGhosts = Math.floor(normalQtyInAccount / pay) * rewardPerBundle;
+
+            const currentGhosts = newCart
+              .filter(p => isEligiblePromoTrigger(p) && matchesGhostPromo(p, activePromo))
+              .reduce((a, b) => a + b.qty, 0);
+
+            if (normalQtyInAccount > 0 && normalQtyInAccount % pay === 0 && expectedGhosts > currentGhosts) {
+              const earnedGhosts = Math.min(rewardPerBundle, expectedGhosts - currentGhosts);
               if (triggerIds.length > 1) {
                 rewardToTrigger = { promo: safeActivePromo, earnedGhosts, targetCuenta, poolProductIds: triggerIds };
               } else {
@@ -858,28 +945,29 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
             }
 
           } else if (activePromo.type === 'BOGO') {
-            const reqQty = Number(activePromo.buyQty || 1);
-            const rewardQty = Number(activePromo.payQty || 1);
-            const rewardIds = activePromo.rewardProducts || [];
+            const reqQty = Number(activePromo.buyQty || activePromo.buy_qty || 1);
+            const rewardQty = Number(activePromo.payQty || activePromo.pay_qty || 1);
+            const parsedRewards = parseIdArray(activePromo.rewardProducts || activePromo.reward_products);
+            const rewardIds = parsedRewards.length > 0 ? parsedRewards : triggerIds;
 
             const totalTriggerQty = newCart
-              .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && !p.isAutoPromo)
-              .reduce((a, b) => a + b.qty, 0);
-            
-            const bundles = Math.floor(totalTriggerQty / reqQty);
-            const expectedGhosts = bundles * rewardQty;
-            
-            const currentGhosts = newCart
-              .filter(p => p.isAutoPromo && p.promoId === activePromo.id && (p.cuenta || 'General') === targetCuenta)
+              .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && (!p.isAutoPromo || p.promoLabel === 'OFERTA'))
               .reduce((a, b) => a + b.qty, 0);
 
-            if (expectedGhosts > currentGhosts) {
-              const earnedGhosts = expectedGhosts - currentGhosts;
+            const bundles = Math.floor(totalTriggerQty / reqQty);
+            const expectedGhosts = bundles * rewardQty;
+
+            const currentGhosts = newCart
+              .filter(p => isEligiblePromoTrigger(p) && matchesGhostPromo(p, activePromo))
+              .reduce((a, b) => a + b.qty, 0);
+
+            if (totalTriggerQty > 0 && totalTriggerQty % reqQty === 0 && expectedGhosts > currentGhosts) {
+              const earnedGhosts = Math.min(rewardQty, expectedGhosts - currentGhosts);
               rewardToTrigger = {
                 promo: safeActivePromo,
-                earnedGhosts: earnedGhosts,
+                earnedGhosts,
                 targetCuenta,
-                poolProductIds: rewardIds.map(String),
+                poolProductIds: rewardIds,
                 discountValue: safeActivePromo.discountValue
               };
             } else {
@@ -890,13 +978,17 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
               }
             }
           } else if (activePromo.type === 'NTH_FIXED') {
-            const normalQtyInAccount = newCart.filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && !p.isAutoPromo).reduce((a, b) => a + b.qty, 0);
-            const ghostQtyInAccount = newCart.filter(p => p.isAutoPromo && p.promoId === activePromo.id && isEligiblePromoTrigger(p)).reduce((a, b) => a + b.qty, 0);
-            
+            const normalQtyInAccount = newCart
+              .filter(p => triggerIds.includes(String(p.id)) && isEligiblePromoTrigger(p) && (!p.isAutoPromo || p.promoLabel === 'OFERTA'))
+              .reduce((a, b) => a + b.qty, 0);
+            const ghostQtyInAccount = newCart
+              .filter(p => isEligiblePromoTrigger(p) && matchesGhostPromo(p, activePromo))
+              .reduce((a, b) => a + b.qty, 0);
+
             const totalInCart = normalQtyInAccount + ghostQtyInAccount;
-            const buyTotal = Number(activePromo.buyQty || 2);
+            const buyTotal = Number(activePromo.buyQty || activePromo.buy_qty || 2);
             const remainder = totalInCart % buyTotal;
-            
+
             if (remainder > 0) {
               const missing = buyTotal - remainder;
               const ordinal = buyTotal === 3 ? '3ª' : buyTotal === 4 ? '4ª' : `${buyTotal}ª`;
@@ -921,7 +1013,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         triggerNotification(upsellNotification, 'info');
       }
 
-      return true; 
+      return true;
     } finally {
       isProcessingRef.current = false;
     }
@@ -961,14 +1053,14 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
           promotions.forEach(promo => {
             const rawActive = promo.isActive ?? promo.is_active ?? promo.status;
             const isPActive = rawActive === true || rawActive === 1 || rawActive === 'true' || rawActive === '1';
-            
+
             if (isPActive) {
-              const isTrigger = promo.applyToProducts?.map(String).includes(String(update.id)) || String(promo.productId) === String(update.id);
-              const isReward = promo.rewardProducts?.map(String).includes(String(update.id));
-              
+              const isTrigger = getPromoTriggerIds(promo).includes(String(update.id));
+              const isReward = parseIdArray(promo.rewardProducts || promo.reward_products).includes(String(update.id));
+
               if (isTrigger || isReward) {
                 const threshold = Number(promo.minStockThreshold || promo.min_stock_threshold || 0);
-                
+
                 if (update.stock <= threshold) {
                   setSuspendedPromos(prev => {
                     if (!prev.find(p => p.id === promo.id)) return [...prev, promo];
@@ -976,9 +1068,9 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
                   });
 
                   if (!alertedPromosRef.current.has(promo.id)) {
-                    notificationsToFire.add(JSON.stringify({ 
-                      msg: `🚨 Promoción Suspendida: "${promo.name}" se ocultó por llegar al límite de stock de seguridad.`, 
-                      type: 'error' 
+                    notificationsToFire.add(JSON.stringify({
+                      msg: `🚨 Promoción Suspendida: "${promo.name}" se ocultó por llegar al límite de stock de seguridad.`,
+                      type: 'error'
                     }));
                     alertedPromosRef.current.add(promo.id);
                   }
@@ -990,27 +1082,27 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
             }
           });
         }
-        
+
         if (triggerNotification) {
           notificationsToFire.forEach(notifStr => {
             const notif = JSON.parse(notifStr);
             triggerNotification(notif.msg, notif.type);
           });
         }
-        return modifiedCart; 
+        return modifiedCart;
       });
     };
 
     socket.on('stock:update', handleStockAdjustment);
     return () => socket.off('stock:update', handleStockAdjustment);
-  }, [triggerNotification, promotions]); 
+  }, [triggerNotification, promotions]);
 
-  const removeFromCart = (itemToRemove) => { 
+  const removeFromCart = (itemToRemove) => {
     if (isProcessingRef.current || itemToRemove.enviadoCocina) return;
     isProcessingRef.current = true;
     try {
       const isDeletingPromo = Boolean(itemToRemove.isAutoPromo);
-      
+
       checkRuptureAndExecute((prev) => {
         const newCart = [...prev];
         const prepStr = JSON.stringify(itemToRemove.preparaciones[0] || {});
@@ -1026,7 +1118,7 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
     }
   };
 
-  const deleteLine = (itemToRemove) => { 
+  const deleteLine = (itemToRemove) => {
     if (isProcessingRef.current || itemToRemove.enviadoCocina) return;
     isProcessingRef.current = true;
     try {
@@ -1054,18 +1146,18 @@ export const usePosCart = (cuentaActiva, cuentasPagadasReales, triggerNotificati
         if (idx !== -1) {
           const currentItem = newCart[idx];
           const targetTakeawayState = !currentItem.isTakeaway;
-          
-          if (currentItem.qty === 1) { 
-            newCart[idx] = { ...currentItem, isTakeaway: targetTakeawayState }; 
+
+          if (currentItem.qty === 1) {
+            newCart[idx] = { ...currentItem, isTakeaway: targetTakeawayState };
           } else {
             const prepToMove = currentItem.preparaciones[currentItem.preparaciones.length - 1];
             newCart[idx] = { ...currentItem, qty: currentItem.qty - 1, preparaciones: currentItem.preparaciones.slice(0, -1) };
-            
+
             const existingTargetIdx = newCart.findIndex(p => p.id === currentItem.id && Number(p.precio).toFixed(2) === Number(currentItem.precio).toFixed(2) && (p.cuenta || 'General') === (currentItem.cuenta || 'General') && !!p.isTakeaway === targetTakeawayState && !p.enviadoCocina && JSON.stringify(p.preparaciones[0] || {}) === prepStr);
-            if (existingTargetIdx !== -1) { 
-              newCart[existingTargetIdx] = { ...newCart[existingTargetIdx], qty: newCart[existingTargetIdx].qty + 1, preparaciones: [...newCart[existingTargetIdx].preparaciones, prepToMove] }; 
-            } else { 
-              newCart.push({ ...currentItem, qty: 1, preparaciones: [prepToMove], isTakeaway: targetTakeawayState }); 
+            if (existingTargetIdx !== -1) {
+              newCart[existingTargetIdx] = { ...newCart[existingTargetIdx], qty: newCart[existingTargetIdx].qty + 1, preparaciones: [...newCart[existingTargetIdx].preparaciones, prepToMove] };
+            } else {
+              newCart.push({ ...currentItem, qty: 1, preparaciones: [prepToMove], isTakeaway: targetTakeawayState });
             }
           }
         }

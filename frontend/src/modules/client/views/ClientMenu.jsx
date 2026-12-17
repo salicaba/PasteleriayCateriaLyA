@@ -622,10 +622,10 @@ export default function ClientMenu(props) {
                   <div className="p-3.5 sm:p-4 rounded-2xl bg-gray-50 dark:bg-gray-800/70 lya:bg-[#F3EBE0] border border-gray-100 dark:border-gray-800 lya:border-[#EADCC9] flex flex-col">
                     <div className="flex items-center gap-2 font-black text-xs text-gray-900 dark:text-white lya:text-[#3E2723] mb-1.5">
                       <span className="w-6 h-6 rounded-lg bg-violet-500 text-white flex items-center justify-center text-[11px] shrink-0">3</span>
-                      <span>Estrictamente por Cuenta y Pedido</span>
+                      <span>Estrictamente por Cuenta</span>
                     </div>
                     <p className="text-[11px] font-bold text-gray-600 dark:text-gray-300 lya:text-[#5D4037] leading-relaxed text-justify">
-                      Las promociones de productos (2x1, 3x2, Combos o Regalos) se calculan <strong>únicamente dentro de tu misma cuenta y en el mismo pedido</strong> antes de confirmarlo. Cuentas separadas no se suman entre sí.
+                      Las promociones de productos (2x1, 3x2, Combos o Regalos) se calculan <strong>dentro de tu misma cuenta mientras siga sin pagar</strong>, incluso si agregas productos en varias rondas. Cuentas separadas no se suman entre sí.
                     </p>
                   </div>
 

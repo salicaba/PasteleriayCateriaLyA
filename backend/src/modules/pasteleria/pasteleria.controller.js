@@ -795,7 +795,7 @@ export const cancelarPedido = async (req, res) => {
 };
 
 // ==========================================
-// 🖨️ IMPRIMIR TICKET (MOCK NATIVO EN CONSOLA)
+// 🖨️ IMPRIMIR TICKET (MOCK NATIVO EN CONSOLA + LISTO PARA CODE128 TÉRMICO)
 // ==========================================
 export const printPedidoTicket = async (req, res) => {
   try {
@@ -809,14 +809,14 @@ export const printPedidoTicket = async (req, res) => {
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const deuda = costoTotal - totalPagado;
-    
+
     const dExp = new Date(pedido.createdAt || new Date());
-    const fechaExpedicion = dExp.toLocaleString('es-MX', { 
-      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute:'2-digit' 
+    const fechaExpedicion = dExp.toLocaleString('es-MX', {
+      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
     });
 
-    const fechaEntrega = new Date(pedido.fechaEntrega).toLocaleString('es-MX', { 
-      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute:'2-digit' 
+    const fechaEntrega = new Date(pedido.fechaEntrega).toLocaleString('es-MX', {
+      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
     });
 
     const tipoEntregaStr = pedido.tipoEntrega || 'sucursal';
@@ -825,6 +825,7 @@ export const printPedidoTicket = async (req, res) => {
       : (String(pedido.categoria || '').trim() || 'Pastel');
     const porcionesSeguras = Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : (pedido.porciones || '');
     const saboresSeguros = Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : (pedido.saborPan || '');
+    const barcodeValue = String(pedido.id || '').trim().toUpperCase();
 
     console.log(`\n==========================================`);
     console.log(`                  𝓛𝔂𝓪`);
@@ -832,7 +833,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`         Pijijiapan, Chiapas`);
     console.log(`------------------------------------------`);
     console.log(`          COMPROBANTE DE PEDIDO`);
-    console.log(`                ${pedido.id}`);
+    console.log(`                ${barcodeValue}`);
     console.log(`------------------------------------------`);
     console.log(`Expedición: ${fechaExpedicion}`);
     console.log(`Entrega:    ${fechaEntrega}`);
@@ -847,7 +848,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`DETALLES DEL PEDIDO:`);
     console.log(`Categoría:  ${categoriaSegura}`);
     if (porcionesSeguras) console.log(`Tamaño:     ${porcionesSeguras}`);
-    if (saboresSeguros)   console.log(`Sabores:    ${saboresSeguros}`);
+    if (saboresSeguros) console.log(`Sabores:    ${saboresSeguros}`);
     console.log(`Desc:       ${pedido.descripcion || 'Ninguna'}`);
     console.log(`------------------------------------------`);
     console.log(`Costo Total:  $${costoTotal.toFixed(2)}`);
@@ -861,9 +862,18 @@ export const printPedidoTicket = async (req, res) => {
     } else {
       console.log(`          ESTADO: LIQUIDADO`);
     }
+    console.log(`------------------------------------------`);
+    console.log(`   |||| ||| || |||| ||| || |||| ||| ||||  `);
+    console.log(`           [CODE128: ${barcodeValue}]`);
+    console.log(`  Presenta este código al recoger/abonar  `);
     console.log(`          *** TICKET SIMULADO ***`);
     console.log(`        ¡Gracias por su preferencia!`);
     console.log(`==========================================\n`);
+
+    // Cuando actives node-thermal-printer físico, el bloque ESC/POS equivalente es:
+    // printer.alignCenter();
+    // printer.code128(barcodeValue, { width: 'LARGE', height: 60, text: 2 });
+    // printer.println('Presenta este codigo al recoger/abonar');
 
     res.json({ message: 'Ticket de pastelería enviado a impresión simulada exitosamente' });
   } catch (error) {
@@ -873,7 +883,7 @@ export const printPedidoTicket = async (req, res) => {
 };
 
 // ==========================================
-// 📱 GENERAR VISTA DEL TICKET DIGITAL (HTML/WHATSAPP)
+// 📱 GENERAR VISTA DEL TICKET DIGITAL (HTML/WHATSAPP + PDF CON CODE128)
 // ==========================================
 export const sharePedidoTicket = async (req, res) => {
   try {
@@ -910,6 +920,7 @@ export const sharePedidoTicket = async (req, res) => {
       : (String(pedido.categoria || '').trim() || 'Pastel');
     const porcionesHtml = Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : (pedido.porciones || '');
     const saboresHtml = Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : (pedido.saborPan || '');
+    const barcodeValue = String(pedido.id || '').trim().toUpperCase();
 
     const htmlResponse = `
     <!DOCTYPE html>
@@ -917,7 +928,7 @@ export const sharePedidoTicket = async (req, res) => {
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Ticket de Pedido #${pedido.id} - 𝓛𝔂𝓪</title>
+      <title>Ticket de Pedido #${barcodeValue} - 𝓛𝔂𝓪</title>
 
       <link rel="icon" type="image/png" href="https://menu-lya.vercel.app/logo.jpeg" />
       <meta property="og:title" content="Ticket de Pedido - 𝓛𝔂𝓪" />
@@ -929,11 +940,13 @@ export const sharePedidoTicket = async (req, res) => {
       <script>
         tailwind.config = { corePlugins: { preflight: true } }
       </script>
+      <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
       <style>
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800;900&display=swap');
         body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; margin: 0; padding: 0; }
+        #ticket-barcode { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; image-rendering: pixelated; }
         @media print { .no-print { display: none !important; } }
       </style>
     </head>
@@ -947,7 +960,7 @@ export const sharePedidoTicket = async (req, res) => {
               <div class="text-4xl mb-2 text-slate-800">🎂</div>
               <h1 class="text-6xl font-black text-slate-900 tracking-wider" style="font-family: 'Times New Roman', serif; font-style: italic; line-height: 0.85; margin-bottom: 0.25rem;">𝓛𝔂𝓪</h1>
               <p class="text-[10px] uppercase tracking-widest font-extrabold text-slate-500 mt-2">Pastelería</p>
-              <h2 class="text-2xl font-black text-slate-900 tracking-wider mt-4">${pedido.id}</h2>
+              <h2 class="text-2xl font-black text-slate-900 tracking-wider mt-4">${barcodeValue}</h2>
             </div>
 
             <div class="space-y-2 text-sm font-medium text-slate-600 mb-6 px-1">
@@ -1046,11 +1059,20 @@ export const sharePedidoTicket = async (req, res) => {
                      </div>
                    `).join('')}
                  </div>
-                 <p class="text-[10px] text-center mt-3 text-slate-600 font-bold italic">Importante: En concepto colocar folio <span class="bg-slate-200 text-slate-900 px-1 rounded">${pedido.id}</span></p>
+                 <p class="text-[10px] text-center mt-3 text-slate-600 font-bold italic">Importante: En concepto colocar folio <span class="bg-slate-200 text-slate-900 px-1 rounded">${barcodeValue}</span></p>
               </div>
             ` : ''}
 
             <div class="border-t border-slate-200 my-5"></div>
+
+            <!-- CÓDIGO DE BARRAS ESCANEABLE EN PANTALLA Y PDF -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 text-center">
+              <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Código de Recepción / Caja</p>
+              <canvas id="ticket-barcode"></canvas>
+              <p class="text-[10px] text-slate-500 font-semibold mt-2">
+                Muestra este código al recoger o realizar un abono
+              </p>
+            </div>
 
             <div class="text-center space-y-2 mb-6 bg-slate-50/80 p-4 rounded-2xl">
               <p class="text-[10px] font-black uppercase text-slate-500 tracking-widest">Ubicación de entrega / Sucursal</p>
@@ -1062,7 +1084,7 @@ export const sharePedidoTicket = async (req, res) => {
               </a>
             </div>
 
-            <div class="text-center mt-8 space-y-1">
+            <div class="text-center mt-6 space-y-1">
               <p class="font-black text-slate-800 text-sm">¡Gracias por celebrar con nosotros!</p>
               <p class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">Comprobante Digital de Pedido</p>
             </div>
@@ -1082,6 +1104,33 @@ export const sharePedidoTicket = async (req, res) => {
       </div>
 
       <script>
+        const BARCODE_VALUE = ${JSON.stringify(barcodeValue)};
+
+        function renderTicketBarcode() {
+          const canvas = document.getElementById('ticket-barcode');
+          if (!canvas || typeof window.JsBarcode !== 'function') return;
+          try {
+            window.JsBarcode(canvas, BARCODE_VALUE, {
+              format: 'CODE128',
+              width: 2.4,
+              height: 68,
+              displayValue: true,
+              font: 'monospace',
+              fontOptions: 'bold',
+              fontSize: 15,
+              textMargin: 5,
+              margin: 12,
+              background: '#FFFFFF',
+              lineColor: '#000000'
+            });
+          } catch (e) {
+            console.error('Error pintando código de barras:', e);
+          }
+        }
+
+        document.addEventListener('DOMContentLoaded', renderTicketBarcode);
+        renderTicketBarcode();
+
         async function descargarPDF() {
           const btn = document.getElementById('btn-descargar');
           const originalText = btn.innerHTML;
@@ -1092,6 +1141,7 @@ export const sharePedidoTicket = async (req, res) => {
           const element = document.getElementById('ticket-card');
 
           try {
+            renderTicketBarcode();
             window.scrollTo(0, 0);
             await document.fonts.ready;
 
@@ -1116,7 +1166,7 @@ export const sharePedidoTicket = async (req, res) => {
             });
 
             pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
-            pdf.save('Ticket_Lya_Pasteleria_${pedido.id}.pdf');
+            pdf.save('Ticket_Lya_Pasteleria_' + BARCODE_VALUE + '.pdf');
 
           } catch (err) {
             console.error("Error al generar el PDF:", err);
