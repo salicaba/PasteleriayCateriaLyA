@@ -833,7 +833,6 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`         Pijijiapan, Chiapas`);
     console.log(`------------------------------------------`);
     console.log(`          COMPROBANTE DE PEDIDO`);
-    console.log(`                ${barcodeValue}`);
     console.log(`------------------------------------------`);
     console.log(`Expedición: ${fechaExpedicion}`);
     console.log(`Entrega:    ${fechaEntrega}`);
@@ -958,9 +957,8 @@ export const sharePedidoTicket = async (req, res) => {
             
             <div class="flex flex-col items-center mb-6 text-center">
               <div class="text-4xl mb-2 text-slate-800">🎂</div>
-              <h1 class="text-6xl font-black text-slate-900 tracking-wider" style="font-family: 'Times New Roman', serif; font-style: italic; line-height: 0.85; margin-bottom: 0.25rem;">𝓛𝔂𝓪</h1>
+              <h1 class="text-6xl font-black text-slate-900 tracking-wider" style="font-family: 'Times New Roman', serif; font-style: italic; line-height: 1.15; padding-bottom: 0.15rem;">𝓛𝔂𝓪</h1>
               <p class="text-[10px] uppercase tracking-widest font-extrabold text-slate-500 mt-2">Pastelería</p>
-              <h2 class="text-2xl font-black text-slate-900 tracking-wider mt-4">${barcodeValue}</h2>
             </div>
 
             <div class="space-y-2 text-sm font-medium text-slate-600 mb-6 px-1">

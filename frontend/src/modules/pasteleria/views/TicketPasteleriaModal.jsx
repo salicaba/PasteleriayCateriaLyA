@@ -37,6 +37,9 @@ function TicketBarcode({ value }) {
 
   return (
     <div className="mt-5 pt-4 border-t-2 border-dashed border-gray-300 flex flex-col items-center">
+      <span className="text-[9px] font-black uppercase tracking-widest text-gray-500 mb-1.5 font-sans">
+        Código de Recepción / Caja
+      </span>
       <div className="bg-white p-2 rounded-lg border border-gray-200 w-full flex justify-center">
         <canvas
           ref={canvasRef}
@@ -275,7 +278,6 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
                         </div>
                         <p className="text-xs font-bold text-gray-600 uppercase">Pastelería</p>
                         <p className="text-xs text-gray-500 mt-1">Comprobante de Pedido</p>
-                        <p className="text-lg font-bold mt-2 text-black">{pedido.id}</p>
                       </div>
 
                       <div className="space-y-2 mb-4">

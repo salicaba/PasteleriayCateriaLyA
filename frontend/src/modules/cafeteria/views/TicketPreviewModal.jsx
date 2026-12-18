@@ -38,11 +38,9 @@ function PosTicketBarcode({ value, isMixed = false }) {
 
   return (
     <div className="mt-5 pt-4 border-t-2 border-dashed border-gray-300 flex flex-col items-center">
-      {isMixed && (
-        <span className="text-[9px] font-black uppercase tracking-widest text-gray-500 mb-1.5 font-sans">
-          Ticket Mixto · Cafetería + Pastelería
-        </span>
-      )}
+      <span className="text-[9px] font-black uppercase tracking-widest text-gray-500 mb-1.5 font-sans">
+        {isMixed ? 'Ticket Mixto · Cafetería + Pastelería' : 'Código de Comprobante'}
+      </span>
       <div className="bg-white p-2 rounded-lg border border-gray-200 w-full flex justify-center">
         <canvas
           ref={canvasRef}
@@ -389,17 +387,6 @@ export const TicketPreviewModal = ({
                   </div>
                   <p className="text-xs font-bold text-gray-600 uppercase mt-1">Cafetería</p>
                   <p className="text-xs text-gray-500 mt-1">Comprobante de Venta</p>
-
-                  <div className="mt-2 flex flex-col gap-1 items-center">
-                    {foliosToRender.map((folio) => (
-                      <span
-                        key={folio}
-                        className="text-lg font-black text-black tracking-wider bg-gray-100 rounded-lg inline-block px-4 py-1"
-                      >
-                        {folio}
-                      </span>
-                    ))}
-                  </div>
                 </div>
 
                 <div className="space-y-2 mb-4 text-sm">
