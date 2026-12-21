@@ -13,6 +13,7 @@ import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import {
   hasValidWhatsappPhone,
   extractValidMexicoPhone,
+  resolvePasteleriaWhatsappMode,
   buildPasteleriaWhatsappMessage,
   openPasteleriaWhatsapp,
 } from '../utils/pasteleriaWhatsapp';
@@ -84,6 +85,7 @@ export default function PasteleriaDashboard() {
     detalleModal, abrirDetalles, cerrarDetalles, abrirPedidoPorCodigo,
     pedidoAEditar, iniciarEdicion,               
     calcularFinanzas, guardarPedido, registrarAbono, cobrarYEntregarPedido,
+    marcarComprobanteEnviado,
     successScreen, 
     isSubmitting,
     refundConfirmModal, setRefundConfirmModal, confirmarReembolso
@@ -106,7 +108,7 @@ export default function PasteleriaDashboard() {
     else toast.success(msg);
   }, []);
 
-  // Precargar datos bancarios una vez al entrar para que el recordatorio WhatsApp abra al instante
+  // Precargar datos bancarios una vez al entrar para que el envío por WhatsApp abra al instante
   useEffect(() => {
     client.get('/settings')
       .then((res) => { if (res.data) setTransferInfo(res.data); })
@@ -122,12 +124,17 @@ export default function PasteleriaDashboard() {
     }
 
     whatsappLockRef.current = true;
+    const resolvedMode = resolvePasteleriaWhatsappMode(pedido, 'auto');
     const message = buildPasteleriaWhatsappMessage({
       pedido,
       finanzas,
       transferInfo,
-      mode: 'reminder',
+      intent: 'auto',
     });
+
+    if (!pedido.comprobanteEnviado) {
+      marcarComprobanteEnviado(pedido.id);
+    }
 
     openPasteleriaWhatsapp({
       phone: validPhone,
@@ -139,8 +146,12 @@ export default function PasteleriaDashboard() {
       },
     });
 
-    toast.success('Abriendo WhatsApp con recordatorio...');
-  }, [transferInfo]);
+    toast.success(
+      resolvedMode === 'initial'
+        ? 'Abriendo WhatsApp con el comprobante inicial...'
+        : 'Abriendo WhatsApp con recordatorio...'
+    );
+  }, [transferInfo, marcarComprobanteEnviado]);
 
   // ESCÁNER DE CÓDIGO DE BARRAS PARA PASTELERÍA (PED-...)
   const isScannerEnabled =
@@ -560,6 +571,12 @@ export default function PasteleriaDashboard() {
                     ? pedido.categoria.join(' / ')
                     : (pedido.categoria || 'Pastel');
 
+                  const whatsappTitle = !pedido.comprobanteEnviado
+                    ? 'Enviar comprobante inicial por WhatsApp'
+                    : finanzas.deuda > 0
+                      ? 'Recordar entrega y saldo por WhatsApp'
+                      : 'Enviar recordatorio de entrega por WhatsApp';
+
                   return (
                     <motion.div
                       key={pedido.id} 
@@ -647,14 +664,16 @@ export default function PasteleriaDashboard() {
                                   e.stopPropagation();
                                   handleQuickWhatsappReminder(pedido, finanzas);
                                 }}
-                                title={
-                                  finanzas.deuda > 0
-                                    ? 'Recordar entrega y saldo por WhatsApp'
-                                    : 'Enviar recordatorio de entrega por WhatsApp'
-                                }
-                                className="p-2 text-[#25D366] hover:bg-[#25D366]/15 dark:hover:bg-[#25D366]/20 rounded-lg transition-colors"
+                                title={whatsappTitle}
+                                className="relative p-2 text-[#25D366] hover:bg-[#25D366]/15 dark:hover:bg-[#25D366]/20 rounded-lg transition-colors"
                               >
                                 <MessageCircle size={18} />
+                                {!pedido.comprobanteEnviado && (
+                                  <span
+                                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-gray-900"
+                                    aria-hidden="true"
+                                  />
+                                )}
                               </motion.button>
                             )}
 
@@ -1169,6 +1188,7 @@ export default function PasteleriaDashboard() {
           cerrarDetalles();
           setLabelsModal({ isOpen: true, initialSelectedIds: [p.id] });
         }}
+        onWhatsappSent={marcarComprobanteEnviado}
         calcularFinanzas={calcularFinanzas}
         isSubmitting={isSubmitting}
       />
@@ -1205,7 +1225,13 @@ export default function PasteleriaDashboard() {
       </AnimatePresence>
       
       <div className="relative z-[9999]">
-        <TicketPasteleriaModal isOpen={ticketModal.isOpen} onClose={cerrarTicket} pedido={ticketModal.pedido} calcularFinanzas={calcularFinanzas} />
+        <TicketPasteleriaModal
+          isOpen={ticketModal.isOpen}
+          onClose={cerrarTicket}
+          pedido={ticketModal.pedido}
+          calcularFinanzas={calcularFinanzas}
+          onWhatsappSent={marcarComprobanteEnviado}
+        />
       </div>
 
       <AnimatePresence>

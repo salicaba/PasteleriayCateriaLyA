@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import { SuccessScreen } from '../../cafeteria/views/SuccessScreen';
 import {
   extractValidMexicoPhone,
+  resolvePasteleriaWhatsappMode,
   buildPasteleriaWhatsappMessage,
   openPasteleriaWhatsapp,
 } from '../utils/pasteleriaWhatsapp';
@@ -59,7 +60,13 @@ function TicketBarcode({ value }) {
   );
 }
 
-export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcularFinanzas }) {
+export default function TicketPasteleriaModal({
+  isOpen,
+  onClose,
+  pedido,
+  calcularFinanzas,
+  onWhatsappSent,
+}) {
   const ticketRef = useRef(null);
   const lockWhatsAppRef = useRef(false);
 
@@ -115,6 +122,7 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
   if (!pedido) return null;
 
   const finanzas = calcularFinanzas(pedido);
+  const ticketWhatsappMode = resolvePasteleriaWhatsappMode(pedido, 'ticket');
 
   const dEnt = new Date(pedido.fechaEntrega);
   const diaEnt = dEnt.toLocaleDateString('es-MX', { weekday: 'long' });
@@ -165,8 +173,19 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
       pedido,
       finanzas,
       transferInfo,
-      mode: 'ticket',
+      intent: 'ticket',
     });
+
+    if (!pedido.comprobanteEnviado) {
+      onWhatsappSent?.(pedido.id);
+    }
+
+    const successMessage =
+      ticketWhatsappMode === 'initial'
+        ? 'El comprobante inicial ha sido preparado para WhatsApp.'
+        : ticketWhatsappMode === 'delivered_ticket'
+          ? 'El comprobante final ha sido preparado para WhatsApp.'
+          : 'El comprobante actualizado ha sido preparado para WhatsApp.';
 
     openPasteleriaWhatsapp({
       phone: phoneNumber,
@@ -174,7 +193,7 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
       onAfterOpen: () => {
         setPaymentSuccessData({
           title: '¡Enlace Creado!',
-          message: 'El ticket digital ha sido preparado para WhatsApp.',
+          message: successMessage,
         });
 
         setTimeout(() => {
@@ -204,6 +223,13 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
       onClose();
     }, 1800);
   };
+
+  const whatsappBtnTitle =
+    ticketWhatsappMode === 'initial'
+      ? 'Enviar comprobante inicial por WhatsApp'
+      : ticketWhatsappMode === 'delivered_ticket'
+        ? 'Enviar comprobante final por WhatsApp'
+        : 'Enviar comprobante actualizado por WhatsApp';
 
   return (
     <>
@@ -413,6 +439,7 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
                       <button
                         onClick={handleWhatsAppClick}
                         disabled={phoneNumber.length < 10}
+                        title={whatsappBtnTitle}
                         className="absolute right-1.5 p-2 bg-[#25D366] text-white rounded-xl disabled:opacity-50 disabled:bg-gray-300 md:hover:scale-105 active:scale-95 transition-all shadow-lg shadow-green-500/20 outline-none"
                       >
                         <MessageCircle size={18} strokeWidth={2.5} />

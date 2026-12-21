@@ -6,11 +6,12 @@ import {
   X, Calendar, Clock, User, Phone, MapPin, Edit3, Layers, DollarSign,
   CameraOff, ShoppingBasket, Camera, Smartphone, Landmark, MessageCircle,
   Image as ImageIcon, Loader2, PackageCheck, Banknote, Wallet, Calculator,
-  CheckCircle2, Ban, ScanBarcode, FileText, Store, Bell
+  CheckCircle2, Ban, ScanBarcode, FileText, Store, Bell, Send
 } from 'lucide-react';
 import client from '../../../api/client';
 import {
   extractValidMexicoPhone,
+  resolvePasteleriaWhatsappMode,
   buildPasteleriaWhatsappMessage,
   openPasteleriaWhatsapp,
 } from '../utils/pasteleriaWhatsapp';
@@ -26,6 +27,7 @@ export default function DetallePedidoModal({
   onCobrarYEntregar,
   onOpenTicket,
   onOpenLabels,
+  onWhatsappSent,
   calcularFinanzas,
   isSubmitting = false,
 }) {
@@ -119,7 +121,7 @@ export default function DetallePedidoModal({
     }
   };
 
-  const handleWhatsappFollowUp = (mode) => {
+  const handleWhatsappFollowUp = (intent) => {
     if (!pedido || whatsappLockRef.current) return;
     const validPhone = extractValidMexicoPhone(pedido.telefono);
     if (!validPhone) {
@@ -128,12 +130,17 @@ export default function DetallePedidoModal({
     }
 
     whatsappLockRef.current = true;
+    const resolvedMode = resolvePasteleriaWhatsappMode(pedido, intent);
     const message = buildPasteleriaWhatsappMessage({
       pedido,
       finanzas,
       transferInfo,
-      mode,
+      intent,
     });
+
+    if (!pedido.comprobanteEnviado) {
+      onWhatsappSent?.(pedido.id);
+    }
 
     openPasteleriaWhatsapp({
       phone: validPhone,
@@ -145,11 +152,13 @@ export default function DetallePedidoModal({
       },
     });
 
-    toast.success(
-      mode === 'ready'
-        ? 'Abriendo WhatsApp para avisar que el pedido está listo...'
-        : 'Abriendo WhatsApp con recordatorio del pedido...'
-    );
+    if (resolvedMode === 'ready') {
+      toast.success('Abriendo WhatsApp para avisar que el pedido está listo...');
+    } else if (resolvedMode === 'initial') {
+      toast.success('Abriendo WhatsApp con el comprobante inicial...');
+    } else {
+      toast.success('Abriendo WhatsApp con recordatorio del pedido...');
+    }
   };
 
   if (!pedido) return null;
@@ -157,6 +166,7 @@ export default function DetallePedidoModal({
   const isVitrina = pedido.tipoPedido === 'VITRINA';
   const isActivo = pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
   const validWhatsappPhone = extractValidMexicoPhone(pedido.telefono);
+  const comprobanteYaEnviado = Boolean(pedido.comprobanteEnviado);
   const isImageLoading = pedido.imagenesReferencia === undefined;
   const tieneImagenes = Array.isArray(pedido.imagenesReferencia) && pedido.imagenesReferencia.length > 0;
 
@@ -368,19 +378,30 @@ export default function DetallePedidoModal({
                 </div>
               </div>
 
-              {/* Seguimiento rápido en 1 clic por WhatsApp */}
+              {/* Seguimiento inteligente en 1 clic por WhatsApp */}
               {isActivo && validWhatsappPhone && (
                 <div className="p-4 rounded-[1.75rem] bg-[#25D366]/10 dark:bg-[#25D366]/10 lya:bg-emerald-50/70 border border-[#25D366]/30 dark:border-[#25D366]/25 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
                       <MessageCircle size={16} className="text-[#25D366] shrink-0" />
                       <span className="text-[11px] font-black uppercase tracking-wider">
-                        Seguimiento por WhatsApp
+                        WhatsApp del Pedido
                       </span>
                     </div>
-                    <span className="text-[11px] font-mono font-bold text-emerald-700/80 dark:text-emerald-300/80">
-                      {validWhatsappPhone}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          comprobanteYaEnviado
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {comprobanteYaEnviado ? 'Inicial enviado' : '1er envío'}
+                      </span>
+                      <span className="text-[11px] font-mono font-bold text-emerald-700/80 dark:text-emerald-300/80">
+                        {validWhatsappPhone}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -388,14 +409,20 @@ export default function DetallePedidoModal({
                       type="button"
                       whileTap={{ scale: 0.97 }}
                       disabled={isSubmitting || isLoadingEdit}
-                      onClick={() => handleWhatsappFollowUp('reminder')}
+                      onClick={() => handleWhatsappFollowUp('auto')}
                       className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 lya:text-lya-text font-black text-xs flex items-center justify-center gap-2 shadow-sm md:hover:bg-emerald-50 dark:md:hover:bg-emerald-900/20 transition-colors disabled:opacity-50"
                     >
-                      <Bell size={15} className="text-[#25D366] shrink-0" />
+                      {comprobanteYaEnviado ? (
+                        <Bell size={15} className="text-[#25D366] shrink-0" />
+                      ) : (
+                        <Send size={15} className="text-[#25D366] shrink-0" />
+                      )}
                       <span className="truncate">
-                        {deudaSegura > 0
-                          ? `Recordar Saldo ($${deudaSegura.toFixed(2)})`
-                          : 'Recordar Entrega'}
+                        {!comprobanteYaEnviado
+                          ? 'Enviar Comprobante Inicial'
+                          : deudaSegura > 0
+                            ? `Recordar Saldo ($${deudaSegura.toFixed(2)})`
+                            : 'Recordar Entrega'}
                       </span>
                     </motion.button>
 

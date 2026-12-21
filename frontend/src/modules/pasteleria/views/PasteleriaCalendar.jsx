@@ -14,6 +14,7 @@ import { toLocalDateKey } from '../utils/pasteleriaLabelsPdf';
 import {
   hasValidWhatsappPhone,
   extractValidMexicoPhone,
+  resolvePasteleriaWhatsappMode,
   buildPasteleriaWhatsappMessage,
   openPasteleriaWhatsapp,
 } from '../utils/pasteleriaWhatsapp';
@@ -54,6 +55,7 @@ export default function PasteleriaCalendar() {
     detalleModal, abrirDetalles, cerrarDetalles, abrirPedidoPorCodigo,
     pedidoAEditar, iniciarEdicion, calcularFinanzas, guardarPedido,
     registrarAbono, cobrarYEntregarPedido,
+    marcarComprobanteEnviado,
     successScreen,
     isSubmitting,
     refundConfirmModal, setRefundConfirmModal, confirmarReembolso
@@ -80,7 +82,7 @@ export default function PasteleriaCalendar() {
     else toast.success(msg);
   }, []);
 
-  // Precarga datos bancarios una vez al abrir la Agenda para el recordatorio por WhatsApp
+  // Precarga datos bancarios una vez al abrir la Agenda para el envío por WhatsApp
   useEffect(() => {
     client.get('/settings')
       .then((res) => { if (res.data) setTransferInfo(res.data); })
@@ -96,12 +98,17 @@ export default function PasteleriaCalendar() {
     }
 
     whatsappLockRef.current = true;
+    const resolvedMode = resolvePasteleriaWhatsappMode(pedido, 'auto');
     const message = buildPasteleriaWhatsappMessage({
       pedido,
       finanzas,
       transferInfo,
-      mode: 'reminder',
+      intent: 'auto',
     });
+
+    if (!pedido.comprobanteEnviado) {
+      marcarComprobanteEnviado(pedido.id);
+    }
 
     openPasteleriaWhatsapp({
       phone: validPhone,
@@ -113,8 +120,12 @@ export default function PasteleriaCalendar() {
       },
     });
 
-    toast.success('Abriendo WhatsApp con recordatorio...');
-  }, [transferInfo]);
+    toast.success(
+      resolvedMode === 'initial'
+        ? 'Abriendo WhatsApp con el comprobante inicial...'
+        : 'Abriendo WhatsApp con recordatorio...'
+    );
+  }, [transferInfo, marcarComprobanteEnviado]);
 
   // 🔥 Escáner activo también desde la vista de Agenda
   const isScannerEnabled =
@@ -431,6 +442,12 @@ export default function PasteleriaCalendar() {
                       ? pedido.categoria.join(' / ')
                       : (pedido.categoria || 'Pastel');
 
+                    const whatsappTitle = !pedido.comprobanteEnviado
+                      ? 'Enviar comprobante inicial por WhatsApp'
+                      : finanzas.deuda > 0
+                        ? 'Recordar entrega y saldo por WhatsApp'
+                        : 'Enviar recordatorio de entrega por WhatsApp';
+
                     let horaStr = '--:--';
                     if (pedido.fechaEntrega) {
                       const rawD = new Date(pedido.fechaEntrega);
@@ -542,14 +559,16 @@ export default function PasteleriaCalendar() {
                                   e.stopPropagation();
                                   handleQuickWhatsappReminder(pedido, finanzas);
                                 }}
-                                className="p-2 bg-[#25D366]/15 md:hover:bg-[#25D366]/25 text-[#25D366] rounded-xl transition-colors"
-                                title={
-                                  finanzas.deuda > 0
-                                    ? 'Recordar entrega y saldo por WhatsApp'
-                                    : 'Enviar recordatorio de entrega por WhatsApp'
-                                }
+                                className="relative p-2 bg-[#25D366]/15 md:hover:bg-[#25D366]/25 text-[#25D366] rounded-xl transition-colors"
+                                title={whatsappTitle}
                               >
                                 <MessageCircle size={16} />
+                                {!pedido.comprobanteEnviado && (
+                                  <span
+                                    className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-gray-800"
+                                    aria-hidden="true"
+                                  />
+                                )}
                               </motion.button>
                             )}
                             <div className="p-2 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text rounded-xl" title="Ver Detalles">
@@ -920,7 +939,13 @@ export default function PasteleriaCalendar() {
       </AnimatePresence>
 
       <div className="relative z-[9999]">
-        <TicketPasteleriaModal isOpen={ticketModal.isOpen} onClose={cerrarTicket} pedido={ticketModal.pedido} calcularFinanzas={calcularFinanzas} />
+        <TicketPasteleriaModal
+          isOpen={ticketModal.isOpen}
+          onClose={cerrarTicket}
+          pedido={ticketModal.pedido}
+          calcularFinanzas={calcularFinanzas}
+          onWhatsappSent={marcarComprobanteEnviado}
+        />
       </div>
 
       <DetallePedidoModal
@@ -937,6 +962,7 @@ export default function PasteleriaCalendar() {
           cerrarDetalles();
           setLabelsModal({ isOpen: true, initialSelectedIds: [p.id] });
         }}
+        onWhatsappSent={marcarComprobanteEnviado}
         calcularFinanzas={calcularFinanzas}
         isSubmitting={isSubmitting}
       />

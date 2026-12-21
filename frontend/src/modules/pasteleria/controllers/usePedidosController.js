@@ -10,7 +10,8 @@ import {
   fetchPedidoByIdReal,
   entregarPedidoReal,
   cobrarYEntregarPedidoReal,
-  cancelarPedidoReal
+  cancelarPedidoReal,
+  marcarComprobanteEnviadoReal
 } from '../models/pedidosModel';
 
 const toLightweightPedido = (pedido) => {
@@ -379,6 +380,37 @@ export const usePedidosController = () => {
     }
   };
 
+  // 🔥 NUEVO: Marca el primer envío por WhatsApp en BD + estado local (optimista)
+  const marcarComprobanteEnviado = useCallback(async (pedidoId) => {
+    if (!pedidoId) return;
+    const actual = pedidosRef.current.find((p) => p.id === pedidoId);
+    if (actual?.comprobanteEnviado) return;
+
+    setPedidos((prev) =>
+      prev.map((p) => (p.id === pedidoId ? { ...p, comprobanteEnviado: true } : p))
+    );
+    setDetalleModal((prev) =>
+      prev.isOpen && prev.pedido?.id === pedidoId
+        ? { ...prev, pedido: { ...prev.pedido, comprobanteEnviado: true } }
+        : prev
+    );
+    setTicketModal((prev) =>
+      prev.isOpen && prev.pedido?.id === pedidoId
+        ? { ...prev, pedido: { ...prev.pedido, comprobanteEnviado: true } }
+        : prev
+    );
+
+    try {
+      const res = await marcarComprobanteEnviadoReal(pedidoId);
+      const updated = res?.data;
+      if (updated?.id) {
+        upsertPedidoInState(updated);
+      }
+    } catch (error) {
+      console.warn('No se pudo persistir comprobanteEnviado:', error);
+    }
+  }, [upsertPedidoInState]);
+
   const abrirDetalles = useCallback(async (pedidoLigero) => {
     if (!pedidoLigero?.id) return;
     setDetalleModal({ isOpen: true, pedido: pedidoLigero }); 
@@ -600,6 +632,7 @@ export const usePedidosController = () => {
     guardarPedido,  
     registrarAbono,
     cobrarYEntregarPedido,
+    marcarComprobanteEnviado,
     successScreen, 
     isSubmitting,
     refundConfirmModal, 

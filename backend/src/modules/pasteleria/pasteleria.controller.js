@@ -40,7 +40,7 @@ const emitPasteleriaBatchUpdate = (action, payload) => {
 };
 
 // =========================================================================
-// 🌐 UTILIDADES DE HORARIO ESTRICTO (CHIAPAS / CDMX) Y CAJERO REAL
+// 🌐 UTILIDADES DE HORARIO ESTRICTO (CHIAPAS / CDMX), CAJERO Y BANCOS
 // =========================================================================
 const MEXICO_TZ = 'America/Mexico_City';
 
@@ -117,6 +117,65 @@ const resolvePasteleriaCashierName = async (pedido) => {
     }
   } catch (e) {}
   return 'Caja Pastelería';
+};
+
+const parseMaybeJson = (val) => {
+  if (typeof val !== 'string') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return val;
+  }
+};
+
+// 🔥 Lee cuentas bancarias y WhatsApp de comprobantes sin importar si BusinessConfig es clave-valor o fila única
+const resolveBankTransferConfig = async () => {
+  let bankAccounts = [];
+  let whatsappNumber = '';
+
+  try {
+    const rows = await BusinessConfig.findAll();
+
+    for (const row of rows) {
+      const plain = typeof row.toJSON === 'function' ? row.toJSON() : row;
+
+      // Caso 1: Tabla clave-valor ({ key, value })
+      if (plain.key) {
+        const keyLower = String(plain.key).trim().toLowerCase();
+        const parsedVal = parseMaybeJson(plain.value);
+
+        if (keyLower === 'bank_accounts' && Array.isArray(parsedVal)) {
+          bankAccounts = parsedVal;
+        }
+        if (keyLower === 'whatsapp_number' && parsedVal) {
+          whatsappNumber = String(parsedVal).trim();
+        }
+        if (parsedVal && typeof parsedVal === 'object' && !Array.isArray(parsedVal)) {
+          if (Array.isArray(parsedVal.bank_accounts) && parsedVal.bank_accounts.length > 0) {
+            bankAccounts = parsedVal.bank_accounts;
+          }
+          if (parsedVal.whatsapp_number) {
+            whatsappNumber = String(parsedVal.whatsapp_number).trim();
+          }
+        }
+      }
+
+      // Caso 2: Tabla de fila única con columnas directas
+      if (plain.bank_accounts !== undefined && plain.bank_accounts !== null) {
+        const parsedAccounts = parseMaybeJson(plain.bank_accounts);
+        if (Array.isArray(parsedAccounts) && parsedAccounts.length > 0) {
+          bankAccounts = parsedAccounts;
+        }
+      }
+      if (plain.whatsapp_number) {
+        whatsappNumber = String(plain.whatsapp_number).trim();
+      }
+    }
+  } catch (e) {
+    console.error('Error obteniendo configuración bancaria:', e);
+  }
+
+  return { bankAccounts, whatsappNumber };
 };
 
 // ==========================================
@@ -399,6 +458,7 @@ export const createLoteVitrina = async (req, res) => {
         tipoPedido: 'VITRINA',
         loteId,
         etiquetaImpresa: Boolean(marcarImpresas),
+        comprobanteEnviado: false,
       });
     }
 
@@ -527,6 +587,29 @@ export const marcarEtiquetasImpresas = async (req, res) => {
   } catch (error) {
     console.error('Error al marcar etiquetas impresas:', error);
     res.status(500).json({ message: 'Error al actualizar estado de impresión' });
+  }
+};
+
+export const marcarComprobanteEnviado = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const pedido = await PasteleriaOrder.findByPk(id);
+    if (!pedido) {
+      return res.status(404).json({ message: 'Pedido no encontrado' });
+    }
+
+    if (!pedido.comprobanteEnviado) {
+      pedido.comprobanteEnviado = true;
+      await pedido.save();
+      emitPasteleriaUpdate('updated', pedido);
+    }
+
+    const raw = pedido.toJSON();
+    const { imagenesReferencia, ...pedidoLigero } = raw;
+    res.json({ message: 'Comprobante marcado como enviado', data: pedidoLigero });
+  } catch (error) {
+    console.error('Error al marcar comprobante enviado:', error);
+    res.status(500).json({ message: 'Error al actualizar estado de envío de WhatsApp' });
   }
 };
 
@@ -882,7 +965,7 @@ export const printPedidoTicket = async (req, res) => {
 
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
-    const deuda = costoTotal - totalPagado;
+    const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
 
     const fechaExpedicion = formatMexicoDateTime(pedido.createdAt || new Date(), { short: true });
     const fechaEntrega = formatMexicoDateTime(pedido.fechaEntrega, { short: true });
@@ -962,17 +1045,11 @@ export const sharePedidoTicket = async (req, res) => {
       return res.status(404).send('<h1>Pedido no encontrado o expirado</h1>');
     }
 
-    let bankAccounts = [];
-    try {
-      const config = await BusinessConfig.findOne();
-      if (config && config.bank_accounts) {
-        bankAccounts = config.bank_accounts;
-      }
-    } catch (e) { console.error("Error obteniendo bancos", e); }
+    const { bankAccounts, whatsappNumber } = await resolveBankTransferConfig();
 
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
-    const deuda = costoTotal - totalPagado;
+    const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
     const estadoLiquidacion = deuda <= 0 ? 'LIQUIDADO' : 'PENDIENTE';
 
     const expedicionStr = formatMexicoDateTime(pedido.createdAt || new Date());
@@ -1115,13 +1192,19 @@ export const sharePedidoTicket = async (req, res) => {
                  <div class="space-y-3">
                    ${bankAccounts.map(acc => `
                      <div class="text-[11px] bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-                        <p class="font-black uppercase text-slate-900 mb-1">${acc.bank_name}</p>
+                        <p class="font-black uppercase text-slate-900 mb-1">${acc.bank_name || ''}</p>
                         ${acc.account_holder ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">Titular:</span><span class="font-bold text-slate-800 text-right break-words">${acc.account_holder}</span></div>` : ''}
-                        ${acc.account_number ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">Cuenta:</span><span class="font-bold text-slate-800 text-right break-words">${acc.account_number}</span></div>` : ''}
-                        ${acc.clabe ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">CLABE:</span><span class="font-bold text-slate-800 text-right break-words">${acc.clabe}</span></div>` : ''}
+                        ${acc.account_number ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">Cuenta:</span><span class="font-mono font-bold text-slate-800 text-right break-words">${acc.account_number}</span></div>` : ''}
+                        ${acc.clabe ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">CLABE:</span><span class="font-mono font-bold text-slate-800 text-right break-words">${acc.clabe}</span></div>` : ''}
                      </div>
                    `).join('')}
                  </div>
+                 ${whatsappNumber ? `
+                   <div class="mt-3 bg-white p-2.5 rounded-xl border border-slate-200 text-center">
+                     <p class="text-[10px] font-bold text-slate-500">Mandar comprobante (WhatsApp) al:</p>
+                     <p class="text-xs font-black text-slate-900 mt-0.5">${whatsappNumber}</p>
+                   </div>
+                 ` : ''}
                  <p class="text-[10px] text-center mt-3 text-slate-600 font-bold italic">Importante: En concepto colocar folio <span class="bg-slate-200 text-slate-900 px-1 rounded">${barcodeValue}</span></p>
               </div>
             ` : ''}

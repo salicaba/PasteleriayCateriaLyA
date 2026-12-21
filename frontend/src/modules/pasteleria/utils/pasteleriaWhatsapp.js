@@ -90,17 +90,38 @@ const buildBankAccountsBlock = (pedidoId, deuda, transferInfo) => {
 };
 
 /**
- * Construye el texto personalizado para WhatsApp según el propósito:
- * - 'ticket': Comprobante digital inicial (desde TicketPasteleriaModal)
- * - 'reminder': Recordatorio de entrega y/o saldo pendiente (desde Tablero o Detalle)
- * - 'ready': Aviso de que el pedido ya está listo para recoger / salir a entrega
+ * Decide qué plantilla corresponde enviar según el estado del pedido:
+ * - 'initial': 1er mensaje del pedido (creación / comprobante completo)
+ * - 'reminder': envíos posteriores mientras el pedido sigue pendiente (corto)
+ * - 'ready': aviso de que el pedido ya está listo (corto)
+ * - 'updated_ticket': reenvío desde Comprobante Digital tras un abono/edición
+ * - 'delivered_ticket': comprobante final cuando el pedido ya fue entregado
+ */
+export const resolvePasteleriaWhatsappMode = (pedido, intent = 'auto') => {
+  const isFirstSend = !pedido?.comprobanteEnviado;
+  const isDelivered = pedido?.estado === 'entregado';
+
+  if (intent === 'ready') return 'ready';
+
+  if (intent === 'ticket') {
+    if (isDelivered) return 'delivered_ticket';
+    return isFirstSend ? 'initial' : 'updated_ticket';
+  }
+
+  // intent === 'auto' | 'reminder'
+  return isFirstSend ? 'initial' : 'reminder';
+};
+
+/**
+ * Construye el texto personalizado para WhatsApp según la etapa del pedido.
  */
 export const buildPasteleriaWhatsappMessage = ({
   pedido,
   finanzas,
   transferInfo = null,
-  mode = 'reminder',
+  intent = 'auto',
 }) => {
+  const resolvedMode = resolvePasteleriaWhatsappMode(pedido, intent);
   const shareLink = `${TICKET_BASE_URL}/${pedido.id}`;
   const costoTotal = parseFloat(pedido.costoTotal) || 0;
   const totalPagado = Math.max(0, Number(finanzas?.totalPagado) || 0);
@@ -111,66 +132,81 @@ export const buildPasteleriaWhatsappMessage = ({
       ? pedido.cliente.trim()
       : 'nuestro cliente preferido';
   const esDomicilio = pedido.tipoEntrega === 'domicilio';
-  const cuentasTexto = buildBankAccountsBlock(pedido.id, deuda, transferInfo);
+  const fechaTexto = getRelativeDeliveryText(pedido.fechaEntrega);
+  const modalidadTexto = esDomicilio
+    ? `envío a domicilio${pedido.direccion ? ` (${pedido.direccion})` : ''}`
+    : 'recoger en sucursal';
 
-  // 1. Comprobante digital completo (TicketPasteleriaModal)
-  if (mode === 'ticket') {
+  // 1. PRIMER MENSAJE DEL PEDIDO (Creación / Comprobante completo)
+  if (resolvedMode === 'initial') {
+    const cuentasTexto = buildBankAccountsBlock(pedido.id, deuda, transferInfo);
     return (
       `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n` +
-      `¡Hola! Agradecemos mucho tu preferencia. Aquí tienes tu ticket digital de pedido a nombre de *${nombreCliente}*:\n\n` +
+      `¡Hola, *${nombreCliente}*! Agradecemos mucho tu preferencia. Aquí tienes el comprobante digital de tu pedido (*${categoria}* · *${pedido.id}*) programado para *${fechaTexto}*:\n\n` +
       `🔗 ${shareLink}\n\n` +
       `*Total de la cuenta:* $${costoTotal.toFixed(2)}\n` +
       `*Abonado:* $${totalPagado.toFixed(2)}\n` +
       `*Resta por pagar:* $${deuda.toFixed(2)}${cuentasTexto}\n\n` +
       `${ADDRESS_BLOCK}\n\n` +
-      `¡Esperamos verte pronto de nuevo! ✨`
+      `¡Gracias por celebrar con nosotros! ✨`
     );
   }
 
-  // 2. Aviso: Tu pedido ya está listo
-  if (mode === 'ready') {
+  // 2. AVISO: TU PEDIDO YA ESTÁ LISTO (corto y directo)
+  if (resolvedMode === 'ready') {
     const entregaTexto = esDomicilio
-      ? `Ya está listo para salir a entrega${pedido.direccion ? ` a *${pedido.direccion}*` : ''}. ¿Nos confirmas si ya hay alguien disponible para recibirlo? 🚗`
+      ? `Ya está listo para salir a entrega${pedido.direccion ? ` a *${pedido.direccion}*` : ''}. ¿Nos confirmas si hay alguien disponible para recibirlo? 🚗`
       : `Ya puedes pasar a recogerlo en nuestra sucursal. 🎂`;
 
     const saldoTexto =
       deuda > 0
-        ? `\n\n*Saldo pendiente:* $${deuda.toFixed(2)} (puedes liquidar al recibir o por transferencia).${cuentasTexto}`
-        : `\n\n✅ Tu pedido ya se encuentra *liquidado al 100%*. Solo muestra tu código de recepción al recogerlo.`;
-
-    const ubicacionFinal = esDomicilio ? '' : `\n\n${ADDRESS_BLOCK}`;
+        ? `\n*Saldo pendiente:* $${deuda.toFixed(2)} (puedes liquidar al recibir o por transferencia).`
+        : `\n✅ Tu pedido ya está *liquidado al 100%*.`;
 
     return (
       `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ✨\n\n` +
       `¡Hola, *${nombreCliente}*! Te avisamos que tu pedido (*${categoria}* · *${pedido.id}*) ya está *LISTO*.\n\n` +
       `${entregaTexto}${saldoTexto}\n\n` +
-      `🔗 Comprobante y código de recepción:\n${shareLink}` +
-      `${ubicacionFinal}\n\n` +
-      `¡Gracias por celebrar con nosotros! 💛`
+      `🔗 Comprobante y código de recepción:\n${shareLink}`
     );
   }
 
-  // 3. Recordatorio de entrega y saldo (mode === 'reminder')
-  const fechaTexto = getRelativeDeliveryText(pedido.fechaEntrega);
-  const modalidadTexto = esDomicilio
-    ? `Envío a domicilio${pedido.direccion ? ` (${pedido.direccion})` : ''}`
-    : 'Recoger en sucursal';
+  // 3. COMPROBANTE FINAL (Pedido ya entregado, enviado desde TicketPasteleriaModal)
+  if (resolvedMode === 'delivered_ticket') {
+    return (
+      `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ✨\n\n` +
+      `¡Hola, *${nombreCliente}*! Muchas gracias por celebrar con nosotros. Aquí tienes el comprobante final de tu pedido (*${categoria}* · *${pedido.id}*):\n\n` +
+      `🔗 ${shareLink}\n\n` +
+      `*Total pagado:* $${costoTotal.toFixed(2)}\n\n` +
+      `¡Esperamos verte pronto de nuevo! 💛`
+    );
+  }
 
+  // 4. COMPROBANTE ACTUALIZADO (Reenvío desde TicketPasteleriaModal tras abono o ajuste)
+  if (resolvedMode === 'updated_ticket') {
+    return (
+      `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n` +
+      `¡Hola, *${nombreCliente}*! Te compartimos el comprobante actualizado de tu pedido (*${categoria}* · *${pedido.id}*):\n\n` +
+      `🔗 ${shareLink}\n\n` +
+      `*Total:* $${costoTotal.toFixed(2)}\n` +
+      `*Abonado:* $${totalPagado.toFixed(2)}\n` +
+      `*Resta por pagar:* $${deuda.toFixed(2)}\n\n` +
+      `¡Gracias por tu preferencia! ✨`
+    );
+  }
+
+  // 5. RECORDATORIO CORTO (2do envío en adelante mientras sigue pendiente)
   const saldoTexto =
     deuda > 0
-      ? `\n\n*Saldo pendiente:* $${deuda.toFixed(2)} (Abonado: $${totalPagado.toFixed(2)} de $${costoTotal.toFixed(2)}).\nPuedes liquidar al momento de la entrega o por transferencia.${cuentasTexto}`
-      : `\n\n✅ Tu pedido ya se encuentra *liquidado al 100%*. Recuerda presentar tu código al recogerlo.`;
-
-  const ubicacionFinal = esDomicilio ? '' : `\n\n${ADDRESS_BLOCK}`;
+      ? `*Saldo pendiente:* $${deuda.toFixed(2)} (puedes liquidar al recibir o por transferencia).`
+      : `✅ Tu pedido ya está *liquidado al 100%*.`;
 
   return (
-    `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n` +
-    `¡Hola, *${nombreCliente}*! 🎂 Te recordamos tu pedido (*${categoria}* · *${pedido.id}*) programado para *${fechaTexto}*.\n` +
-    `📦 *Modalidad:* ${modalidadTexto}` +
+    `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* 🎂\n\n` +
+    `¡Hola, *${nombreCliente}*! Te recordamos tu pedido (*${categoria}* · *${pedido.id}*) programado para *${fechaTexto}* (${modalidadTexto}).\n\n` +
     `${saldoTexto}\n\n` +
-    `🔗 Aquí puedes ver tu comprobante y código de recepción:\n${shareLink}` +
-    `${ubicacionFinal}\n\n` +
-    `¡Cualquier duda quedamos a tus órdenes! ✨`
+    `🔗 Comprobante${deuda > 0 ? ', datos bancarios' : ''} y código de recepción:\n${shareLink}\n\n` +
+    `¡Quedamos a tus órdenes! ✨`
   );
 };
 

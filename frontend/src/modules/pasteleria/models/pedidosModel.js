@@ -99,6 +99,18 @@ export const marcarEtiquetasImpresasReal = async (ids) => {
   }
 };
 
+// 🔥 NUEVO: Marcar que ya se envió el primer mensaje/comprobante por WhatsApp
+export const marcarComprobanteEnviadoReal = async (id) => {
+  try {
+    const cleanId = encodeURIComponent(String(id || '').trim().toUpperCase());
+    const response = await client.put(`${API_URL}/${cleanId}/comprobante-enviado`);
+    return response.data;
+  } catch (error) {
+    console.error("Error al marcar comprobante enviado:", error);
+    throw error;
+  }
+};
+
 // 🔥 NUEVO: Entregar pedido directamente
 export const entregarPedidoReal = async (id) => {
   try {

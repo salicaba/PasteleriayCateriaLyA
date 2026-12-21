@@ -7,6 +7,7 @@ import {
   createLoteVitrina,          // 🔥 NUEVO: Crear lote de pedidos adelantados (Vitrina)
   cancelarSobrantesVitrina,   // 🔥 NUEVO: Cancelación en bloque de sobrantes sin abono
   marcarEtiquetasImpresas,    // 🔥 NUEVO: Marcar etiquetas como impresas
+  marcarComprobanteEnviado,   // 🔥 NUEVO: Marcar primer envío de comprobante por WhatsApp
   addAbono, 
   updateEstado, 
   updatePedido,
@@ -47,6 +48,7 @@ router.post('/pedidos', createPedido);
 router.post('/pedidos/:id/abonos', addAbono);
 router.put('/pedidos/:id', updatePedido); 
 router.post('/pedidos/:id/print', printPedidoTicket);
+router.put('/pedidos/:id/comprobante-enviado', marcarComprobanteEnviado);
 
 // Ruta global de estados (Mantenida por retrocompatibilidad)
 router.put('/pedidos/:id/estado', updateEstado);

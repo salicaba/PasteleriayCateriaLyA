@@ -94,6 +94,12 @@ const PasteleriaOrder = sequelize.define('PasteleriaOrder', {
     allowNull: false,
     defaultValue: false,
   },
+  // 🔥 NUEVO: Controla si ya se envió el primer mensaje/comprobante por WhatsApp
+  comprobanteEnviado: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
   // 🔥 NUEVO: Persistir motivo de cancelación (usado en cancelarPedido y cierre de sobrantes)
   motivoCancelacion: {
     type: DataTypes.STRING,
