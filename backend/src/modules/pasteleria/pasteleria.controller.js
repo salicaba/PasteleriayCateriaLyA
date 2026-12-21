@@ -3,7 +3,8 @@ import { Op } from 'sequelize';
 import sequelize from '../../config/database.js'; 
 import PasteleriaOrder from './PasteleriaOrder.model.js';
 import BusinessConfig from '../settings/BusinessConfig.model.js';
-import Transaction from '../cash/Transaction.model.js'; 
+import Transaction from '../cash/Transaction.model.js';
+import User from '../users/User.model.js';
 import { getIO } from '../../config/socket.js';
 
 // 🔥 1. IMPORTAMOS SUPABASE PARA EL STORAGE
@@ -36,6 +37,86 @@ const emitPasteleriaBatchUpdate = (action, payload) => {
   } catch (err) {
     console.warn('⚠️ Socket.io no está listo para emitir batch de pastelería:', err.message);
   }
+};
+
+// =========================================================================
+// 🌐 UTILIDADES DE HORARIO ESTRICTO (CHIAPAS / CDMX) Y CAJERO REAL
+// =========================================================================
+const MEXICO_TZ = 'America/Mexico_City';
+
+const formatMexicoDateTime = (dateInput, { short = false } = {}) => {
+  if (!dateInput) return '';
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return '';
+
+  if (short) {
+    return d.toLocaleString('es-MX', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: MEXICO_TZ,
+    });
+  }
+
+  const dia = d.toLocaleDateString('es-MX', { weekday: 'long', timeZone: MEXICO_TZ });
+  const fecha = d.toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: MEXICO_TZ,
+  });
+  const hora = d.toLocaleTimeString('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: MEXICO_TZ,
+  });
+  return `${dia.charAt(0).toUpperCase() + dia.slice(1)}, ${fecha} ${hora}`;
+};
+
+const getMexicoDayBounds = (dateInput) => {
+  const raw = typeof dateInput === 'string' ? dateInput.trim() : dateInput;
+  const d =
+    typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? new Date(`${raw}T12:00:00.000-06:00`)
+      : raw instanceof Date
+        ? raw
+        : new Date(raw);
+
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: MEXICO_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const ymd = `${y}-${m}-${day}`;
+
+  return {
+    inicio: new Date(`${ymd}T00:00:00.000-06:00`),
+    fin: new Date(`${ymd}T23:59:59.999-06:00`),
+  };
+};
+
+const resolvePasteleriaCashierName = async (pedido) => {
+  try {
+    const tx = await Transaction.findOne({
+      where: { referenceId: pedido.id, source: 'PASTELERIA' },
+      order: [['createdAt', 'DESC']],
+    });
+    const userIdToLook = tx?.createdBy || pedido.createdBy;
+    if (userIdToLook) {
+      const userObj = await User.findByPk(userIdToLook);
+      if (userObj) return userObj.fullName?.split(' ')[0] || userObj.username;
+    }
+  } catch (e) {}
+  return 'Caja Pastelería';
 };
 
 // ==========================================
@@ -265,11 +346,8 @@ export const createLoteVitrina = async (req, res) => {
       ? String(prefijoNombre).trim()
       : `Vitrina · ${catPrincipal}`;
 
-    // Buscamos el consecutivo más alto del mismo día para no repetir #01, #02...
-    const inicioDia = new Date(fechaBase);
-    inicioDia.setHours(0, 0, 0, 0);
-    const finDia = new Date(fechaBase);
-    finDia.setHours(23, 59, 59, 999);
+    // Buscamos el consecutivo más alto del mismo día (hora Chiapas) para no repetir #01, #02...
+    const { inicio: inicioDia, fin: finDia } = getMexicoDayBounds(fechaBase);
 
     const existentesHoy = await PasteleriaOrder.findAll({
       where: {
@@ -364,10 +442,7 @@ export const cancelarSobrantesVitrina = async (req, res) => {
     } else if (fecha) {
       const f = new Date(fecha);
       if (!isNaN(f.getTime())) {
-        const inicio = new Date(f);
-        inicio.setHours(0, 0, 0, 0);
-        const fin = new Date(f);
-        fin.setHours(23, 59, 59, 999);
+        const { inicio, fin } = getMexicoDayBounds(fecha);
         where.fechaEntrega = { [Op.between]: [inicio, fin] };
       }
     } else {
@@ -772,8 +847,7 @@ export const cancelarPedido = async (req, res) => {
     }
     await pedido.save({ transaction: t });
 
-    const nowLocalStr = new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' });
-    const localNow = new Date(nowLocalStr);
+    const localNow = new Date();
 
     await Transaction.update(
       { status: 'CANCELLED', cancelledBy: userId, cancelledAt: localNow },
@@ -810,14 +884,9 @@ export const printPedidoTicket = async (req, res) => {
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const deuda = costoTotal - totalPagado;
 
-    const dExp = new Date(pedido.createdAt || new Date());
-    const fechaExpedicion = dExp.toLocaleString('es-MX', {
-      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
-
-    const fechaEntrega = new Date(pedido.fechaEntrega).toLocaleString('es-MX', {
-      weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
+    const fechaExpedicion = formatMexicoDateTime(pedido.createdAt || new Date(), { short: true });
+    const fechaEntrega = formatMexicoDateTime(pedido.fechaEntrega, { short: true });
+    const cashierName = await resolvePasteleriaCashierName(pedido);
 
     const tipoEntregaStr = pedido.tipoEntrega || 'sucursal';
     const categoriaSegura = Array.isArray(pedido.categoria)
@@ -836,7 +905,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`------------------------------------------`);
     console.log(`Expedición: ${fechaExpedicion}`);
     console.log(`Entrega:    ${fechaEntrega}`);
-    console.log(`Atendido:   Caja Pastelería`);
+    console.log(`Atendido:   ${cashierName}`);
     console.log(`Cliente:    ${pedido.cliente || 'Público General'}`);
     console.log(`Servicio:   ${tipoEntregaStr.toUpperCase()}`);
     if (pedido.tipoEntrega === 'domicilio' && pedido.direccion) {
@@ -906,13 +975,9 @@ export const sharePedidoTicket = async (req, res) => {
     const deuda = costoTotal - totalPagado;
     const estadoLiquidacion = deuda <= 0 ? 'LIQUIDADO' : 'PENDIENTE';
 
-    const dExp = new Date(pedido.createdAt || new Date());
-    const diaExp = dExp.toLocaleDateString('es-MX', { weekday: 'long' });
-    const expedicionStr = `${diaExp.charAt(0).toUpperCase() + diaExp.slice(1)}, ${dExp.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${dExp.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
-
-    const dEnt = new Date(pedido.fechaEntrega);
-    const diaEnt = dEnt.toLocaleDateString('es-MX', { weekday: 'long' });
-    const entregaStr = `${diaEnt.charAt(0).toUpperCase() + diaEnt.slice(1)}, ${dEnt.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${dEnt.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true })}`;
+    const expedicionStr = formatMexicoDateTime(pedido.createdAt || new Date());
+    const entregaStr = formatMexicoDateTime(pedido.fechaEntrega);
+    const cashierName = await resolvePasteleriaCashierName(pedido);
 
     const categoriaHtml = Array.isArray(pedido.categoria)
       ? (pedido.categoria.map((c) => String(c || '').trim()).filter(Boolean).join(' / ') || 'Pastel')
@@ -972,7 +1037,7 @@ export const sharePedidoTicket = async (req, res) => {
               </div>
               <div class="flex justify-between items-center gap-4">
                 <span class="shrink-0">Atendido por:</span>
-                <span class="text-slate-900 font-bold capitalize text-right break-words">Caja Pastelería</span>
+                <span class="text-slate-900 font-bold capitalize text-right break-words">${cashierName}</span>
               </div>
               <div class="flex justify-between items-start gap-4">
                 <span class="shrink-0">Cliente:</span>

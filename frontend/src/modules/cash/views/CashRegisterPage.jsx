@@ -25,18 +25,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
-
-const parseCleanAccount = (str) => {
-  if (!str) return 'General';
-  let s = String(str);
-  if (s.includes(' | ')) s = s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) s = parts.slice(0, -1).join(' - ').trim();
-  }
-  return s || 'General';
-};
+import { parseAccountName } from '../../../utils/accountUtils';
+import { getMexicoTodayYMD } from '../../../utils/dateUtils';
 
 const isPasteleriaDept = (dept) => {
   if (!dept) return false;
@@ -153,11 +143,7 @@ export const CashRegisterPage = ({ user }) => {
   };
 
   const setToday = () => {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const day = String(today.getDate()).padStart(2, '0');
-    handleDateChange(`${year}-${month}-${day}`);
+    handleDateChange(getMexicoTodayYMD());
   };
 
   const handleFilterChange = (source) => {
@@ -554,7 +540,7 @@ export const CashRegisterPage = ({ user }) => {
       tituloPrincipal = 'Movimiento Manual';
     }
 
-    const cleanAccountName = parseCleanAccount(cuentaPagada);
+    const cleanAccountName = parseAccountName(cuentaPagada);
     const isGeneralAccount =
       !cuentaPagada ||
       cleanAccountName.toUpperCase() === 'GENERAL' ||
@@ -570,7 +556,7 @@ export const CashRegisterPage = ({ user }) => {
       let accountFilteredItems = validItems;
       if (cuentaPagada) {
         const matched = validItems.filter(
-          (i) => parseCleanAccount(i.cuenta).toLowerCase() === cleanAccountName.toLowerCase()
+          (i) => parseAccountName(i.cuenta).toLowerCase() === cleanAccountName.toLowerCase()
         );
         if (matched.length > 0) accountFilteredItems = matched;
       }
@@ -654,8 +640,7 @@ export const CashRegisterPage = ({ user }) => {
     show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: "easeOut" } }
   };
 
-  const todayForLimit = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-  const maxDateLimit = `${todayForLimit.getFullYear()}-${String(todayForLimit.getMonth() + 1).padStart(2, '0')}-${String(todayForLimit.getDate()).padStart(2, '0')}`;
+  const maxDateLimit = getMexicoTodayYMD();
 
   const bannerTheme = isHistoricalPed
     ? {

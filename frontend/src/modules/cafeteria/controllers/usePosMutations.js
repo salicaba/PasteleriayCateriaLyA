@@ -1,18 +1,7 @@
 // frontend/src/modules/cafeteria/controllers/usePosMutations.js
 import { useState, useRef } from 'react';
 import client from '../../../api/client.js';
-
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
-};
+import { parseAccountName } from '../../../utils/accountUtils';
 
 export const usePosMutations = ({
   cart, setCart,

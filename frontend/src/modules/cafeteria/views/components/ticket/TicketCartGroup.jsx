@@ -3,19 +3,9 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Trash2, User, ShoppingBag, CheckCircle, CheckCircle2, Lock, Phone, GripVertical, Info, Minus, Plus, XCircle, ChefHat, Loader2, Printer, Tag, Image as ImageIcon, AlertTriangle, ArrowRightLeft } from 'lucide-react';
 import clsx from 'clsx';
+import { parseAccountName } from '../../../../../utils/accountUtils';
 
 // 🔥 CEREBRO EXTRACTOR VISUAL
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
-};
 
 // 🔥 FILTRO DE METADATA INTERNA: evita que banderas de pago/promo/liberación generen recuadros vacíos
 const isInternalMetaPrep = (prep) =>

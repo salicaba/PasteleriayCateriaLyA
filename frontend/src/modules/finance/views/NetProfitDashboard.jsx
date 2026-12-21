@@ -2,101 +2,28 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useFinanceController } from '../controllers/useFinanceController';
-import { TrendingUp, TrendingDown, DollarSign, Wallet, AlertCircle, Calendar, ChevronDown, Loader2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, DollarSign, Wallet, AlertCircle, Calendar, Loader2 } from 'lucide-react';
 import { socket } from '../../../api/socket';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
-
-// 🔥 FIX: Formateador y Timezone para evitar brincos UTC
-const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-
-const formatLocalInputDate = (dateObj) => {
-  if (!dateObj || isNaN(dateObj)) return '';
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName, buttonClassName }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const selected = options.find(o => o.value === value);
-
-  return (
-    <div className={`relative z-30 ${containerClassName}`} ref={dropdownRef}>
-      <button 
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors ${buttonClassName}`}
-      >
-        <div className="flex items-center truncate">
-          {Icon && <Icon size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-primary mr-2 shrink-0" />}
-          <span className="truncate">{selected?.label}</span>
-        </div>
-        <ChevronDown size={14} className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
-      </button>
-
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div 
-            initial={{ opacity: 0, y: 5, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 5, scale: 0.95 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            // 👇 Aquí el z-[100]
-            className="absolute z-[100] top-full mt-2 left-0 min-w-[200px] w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl overflow-hidden py-1"
-          >
-            {options.map((opt) => (
-              <button
-                key={opt.value}
-                onClick={() => {
-                  onChange(opt.value);
-                  setIsOpen(false);
-                }}
-                className={`w-full text-left px-4 py-3 text-sm font-bold transition-colors ${
-                  value === opt.value 
-                    ? 'bg-emerald-50 dark:bg-gray-700 lya:bg-lya-primary/10 text-emerald-600 dark:text-white lya:text-lya-primary' 
-                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text hover:bg-gray-50 dark:hover:bg-gray-700/50 lya:hover:bg-lya-bg/50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import {
+  getMexicoCityDate,
+  formatLocalInputDate,
+  getMexicoTodayYMD,
+  getMexicoDateRangeByPreset,
+} from '../../../utils/dateUtils';
 
 export const NetProfitDashboard = () => {
   const { summary, isSummaryLoading, fetchFinancialSummary } = useFinanceController();
-  
-  // 🔥 LÍMITE DE FECHA: Calculamos "Hoy" en Chiapas para bloquear el futuro
-  const todayForLimit = getMexicoCityDate();
-  const maxDateLimit = formatLocalInputDate(todayForLimit);
+
+  const maxDateLimit = getMexicoTodayYMD();
 
   const [startDate, setStartDate] = useState(() => {
     const d = getMexicoCityDate();
     return formatLocalInputDate(new Date(d.getFullYear(), d.getMonth(), 1));
   });
-  
-  const [endDate, setEndDate] = useState(() => {
-    const d = getMexicoCityDate();
-    // 🔥 FIX: Inicializamos hasta HOY, no al final del mes
-    return formatLocalInputDate(d);
-  });
+
+  const [endDate, setEndDate] = useState(() => getMexicoTodayYMD());
 
   const [timeRange, setTimeRange] = useState('this_month');
   const syncTimerRef = useRef(null);
@@ -138,42 +65,11 @@ export const NetProfitDashboard = () => {
 
   const handleRangeChange = (val) => {
     setTimeRange(val);
-    const now = getMexicoCityDate();
-    let start, end;
-
-    switch(val) {
-      case 'today':
-        start = new Date(now);
-        end = new Date(now);
-        break;
-      case 'yesterday':
-        start = new Date(now);
-        start.setDate(start.getDate() - 1);
-        end = new Date(start);
-        break;
-      case 'this_week':
-        start = new Date(now);
-        const firstDay = start.getDate() - start.getDay();
-        start.setDate(firstDay);
-        end = new Date(start);
-        end.setDate(firstDay + 6);
-        break;
-      case 'this_month':
-      case 'custom':
-        // 🔥 FIX: Del 1er día del mes actual, hasta el día de HOY
-        start = new Date(now.getFullYear(), now.getMonth(), 1);
-        end = new Date(now);
-        break;
-      case 'last_month':
-        start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        end = new Date(now.getFullYear(), now.getMonth(), 0);
-        break;
-      default:
-        return;
-    }
-
-    setStartDate(formatLocalInputDate(start));
-    setEndDate(formatLocalInputDate(end));
+    const { startDate: nextStart, endDate: nextEnd } = getMexicoDateRangeByPreset(val, {
+      capMonthToToday: true,
+    });
+    setStartDate(nextStart);
+    setEndDate(nextEnd);
   };
 
   const handleCustomDateChange = (val, type) => {
@@ -196,7 +92,7 @@ export const NetProfitDashboard = () => {
 
   const itemVariants = {
     hidden: { opacity: 0, y: 20 },
-    show: { opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } } // 🔥 FIX: Transición suave para las tarjetas en cascada
+    show: { opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } }
   };
 
   const isPageLoading = isSummaryLoading || !summary;
@@ -225,7 +121,7 @@ export const NetProfitDashboard = () => {
     <motion.div 
       initial={{ opacity: 0, y: 10 }} 
       animate={{ opacity: 1, y: 0 }} 
-      transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte de la página principal
+      transition={{ duration: 0.2, ease: "easeOut" }}
       className="h-full flex flex-col bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300"
     >
       <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-8 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-30 relative transition-colors">
@@ -241,8 +137,8 @@ export const NetProfitDashboard = () => {
 
         <div className="flex flex-col sm:flex-row items-center gap-4 w-full xl:w-auto z-20">
           <div className="flex flex-col sm:flex-row items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl px-1 py-1 shadow-inner transition-colors w-full sm:w-auto">
-            
-            <ThemedDropdown
+
+            <CustomSelectDropdown
               value={timeRange}
               onChange={handleRangeChange}
               icon={Calendar}
@@ -254,8 +150,8 @@ export const NetProfitDashboard = () => {
                 { value: 'last_month', label: 'Mes Anterior' },
                 { value: 'custom', label: 'Personalizado...' }
               ]}
-              containerClassName="px-2 py-1.5 min-w-[170px] w-full sm:w-auto"
-              buttonClassName="justify-between"
+              className="w-full sm:w-[185px]"
+              buttonClassName="!bg-transparent !border-transparent !shadow-none !ring-0 !px-3 !py-1.5 !rounded-lg !text-sm !text-gray-700 dark:!text-gray-200 lya:!text-lya-text"
             />
 
             <AnimatePresence>

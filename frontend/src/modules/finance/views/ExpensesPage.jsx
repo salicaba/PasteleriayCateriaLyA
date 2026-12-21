@@ -4,23 +4,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useFinanceController } from '../controllers/useFinanceController';
 import { 
   Zap, Wrench, Package, Briefcase, Megaphone, HelpCircle, Plus, 
-  Calendar, AlertTriangle, Loader2, CheckCircle2, AlertCircle, ChevronDown, 
+  Calendar, AlertTriangle, Loader2, CheckCircle2, AlertCircle, 
   Trash2, ArchiveRestore, X, Receipt
 } from 'lucide-react';
-import { useTheme } from '../../../hooks/useTheme';
 import { socket } from '../../../api/socket';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
-
-// 🔥 FIX: Formateador y Timezone para evitar brincos UTC
-const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-
-const formatLocalInputDate = (dateObj) => {
-  if (!dateObj || isNaN(dateObj)) return '';
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import {
+  getMexicoCityDate,
+  formatLocalInputDate,
+  getMexicoTodayYMD,
+  getMexicoDateRangeByPreset,
+} from '../../../utils/dateUtils';
 
 const CATEGORIES = [
   { id: 'PAYROLL', label: 'Nómina / Sueldos', icon: Briefcase, color: 'text-blue-500 bg-blue-50 dark:bg-blue-500/10 lya:bg-blue-500/10' },
@@ -31,90 +26,23 @@ const CATEGORIES = [
   { id: 'OTHER', label: 'Otros Gastos', icon: HelpCircle, color: 'text-gray-500 bg-gray-50 dark:bg-gray-500/10 lya:bg-gray-500/10' },
 ];
 
-const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName, buttonClassName }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const selected = options.find(o => o.value === value);
-
-  return (
-    <div className={`relative z-30 ${containerClassName}`} ref={dropdownRef}>
-      <motion.button 
-        whileTap={{ scale: 0.95 }}
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors ${buttonClassName}`}
-      >
-        <div className="flex items-center truncate">
-          {Icon && <Icon size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-primary mr-2 shrink-0" />}
-          <span className="truncate">{selected?.label}</span>
-        </div>
-        <ChevronDown size={14} className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`} />
-      </motion.button>
-
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div 
-            initial={{ opacity: 0, y: 5, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 5, scale: 0.95 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className="absolute z-[100] top-full mt-2 left-0 min-w-[200px] w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl overflow-hidden py-1"
-          >
-            {options.map((opt) => (
-              <motion.button
-                whileTap={{ scale: 0.98 }}
-                key={opt.value}
-                onClick={() => {
-                  onChange(opt.value);
-                  setIsOpen(false);
-                }}
-                className={`w-full text-left px-4 py-3 text-sm font-bold transition-colors ${
-                  value === opt.value 
-                    ? 'bg-red-50 dark:bg-gray-700 lya:bg-lya-primary/10 text-red-600 dark:text-white lya:text-lya-primary' 
-                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text md:hover:bg-gray-50 dark:md:hover:bg-gray-700/50 lya:md:hover:bg-lya-bg/50'
-                }`}
-              >
-                {opt.label}
-              </motion.button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
-
 export const ExpensesPage = () => {
-  const { theme } = useTheme();
   const { expenses, isLoading, fetchExpenses, registerExpense, cancelExpense, restoreExpense } = useFinanceController();
   
-  // 🔥 LÍMITE DE FECHA: Calculamos "Hoy" en Chiapas para bloquear el futuro
-  const todayForLimit = getMexicoCityDate();
-  const maxDateLimit = formatLocalInputDate(todayForLimit);
+  const maxDateLimit = getMexicoTodayYMD();
 
   // Inicializamos en el mes actual hasta HOY
   const [startDate, setStartDate] = useState(() => {
     const d = getMexicoCityDate();
     return formatLocalInputDate(new Date(d.getFullYear(), d.getMonth(), 1));
   });
-  const [endDate, setEndDate] = useState(() => formatLocalInputDate(getMexicoCityDate()));
+  const [endDate, setEndDate] = useState(() => getMexicoTodayYMD());
 
   const [timeRange, setTimeRange] = useState('this_month');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('PAYROLL');
-  const [expenseDate, setExpenseDate] = useState(() => formatLocalInputDate(getMexicoCityDate())); 
+  const [expenseDate, setExpenseDate] = useState(() => getMexicoTodayYMD()); 
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null); 
@@ -174,29 +102,11 @@ export const ExpensesPage = () => {
 
   const handleRangeChange = (val) => {
     setTimeRange(val);
-    const now = getMexicoCityDate();
-    let start, end;
-
-    switch(val) {
-      case 'today':
-        start = new Date(now); end = new Date(now); break;
-      case 'yesterday':
-        start = new Date(now); start.setDate(start.getDate() - 1); end = new Date(start); break;
-      case 'this_week':
-        start = new Date(now); const firstDay = start.getDate() - start.getDay(); start.setDate(firstDay); end = new Date(start); end.setDate(firstDay + 6); break;
-      case 'this_month':
-      case 'custom':
-        // 🔥 FIX: Del 1er día del mes actual, hasta el día de HOY
-        start = new Date(now.getFullYear(), now.getMonth(), 1); 
-        end = new Date(now); 
-        break;
-      case 'last_month':
-        start = new Date(now.getFullYear(), now.getMonth() - 1, 1); end = new Date(now.getFullYear(), now.getMonth(), 0); break;
-      default: return;
-    }
-
-    setStartDate(formatLocalInputDate(start));
-    setEndDate(formatLocalInputDate(end));
+    const { startDate: nextStart, endDate: nextEnd } = getMexicoDateRangeByPreset(val, {
+      capMonthToToday: true,
+    });
+    setStartDate(nextStart);
+    setEndDate(nextEnd);
   };
 
   const handleCustomDateChange = (val, type) => {
@@ -223,7 +133,7 @@ export const ExpensesPage = () => {
         showNotification('Gasto registrado exitosamente', 'success');
         setAmount('');
         setDescription('');
-        setExpenseDate(formatLocalInputDate(getMexicoCityDate())); 
+        setExpenseDate(getMexicoTodayYMD()); 
         await fetchExpenses(startDate, endDate, true);
       } else {
         showNotification(res.error || 'Error al registrar el gasto', 'error');
@@ -282,7 +192,7 @@ export const ExpensesPage = () => {
               initial={{ opacity: 0, y: -50, scale: 0.9 }} 
               animate={{ opacity: 1, y: 0, scale: 1 }} 
               exit={{ opacity: 0, scale: 0.9, y: -20 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Notificación suave
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className={`bg-white dark:bg-gray-900 lya:bg-lya-surface text-gray-800 dark:text-white lya:text-lya-text px-6 py-4 rounded-full shadow-2xl flex items-center gap-3 font-bold border pointer-events-auto transition-colors ${
                 notification.type === 'error' ? 'border-red-100 dark:border-red-900/30 lya:border-red-500/30' : 'border-emerald-100 dark:border-emerald-900/30 lya:border-lya-primary/30'
               }`}
@@ -309,7 +219,7 @@ export const ExpensesPage = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="absolute inset-0 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 z-[100]"
           >
             <motion.div
@@ -331,7 +241,7 @@ export const ExpensesPage = () => {
             key="main-content"
             initial={{ opacity: 0, y: 10 }} 
             animate={{ opacity: 1, y: 0 }} 
-            transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="h-full w-full flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300 relative"
           >
             {/* ENCABEZADO SUPERIOR CON FILTRO DE FECHAS */}
@@ -349,7 +259,7 @@ export const ExpensesPage = () => {
               <div className="flex flex-col sm:flex-row items-center gap-4 w-full xl:w-auto z-20">
                 <div className="flex flex-col sm:flex-row items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl px-1 py-1 shadow-inner transition-colors w-full sm:w-auto">
                   
-                  <ThemedDropdown
+                  <CustomSelectDropdown
                     value={timeRange}
                     onChange={handleRangeChange}
                     icon={Calendar}
@@ -361,8 +271,8 @@ export const ExpensesPage = () => {
                       { value: 'last_month', label: 'Mes Anterior' },
                       { value: 'custom', label: 'Personalizado...' }
                     ]}
-                    containerClassName="px-2 py-1.5 min-w-[170px] w-full sm:w-auto"
-                    buttonClassName="justify-between"
+                    className="w-full sm:w-[185px]"
+                    buttonClassName="!bg-transparent !border-transparent !shadow-none !ring-0 !px-3 !py-1.5 !rounded-lg !text-sm !text-gray-700 dark:!text-gray-200 lya:!text-lya-text"
                   />
 
                   <AnimatePresence>
@@ -371,12 +281,11 @@ export const ExpensesPage = () => {
                         initial={{ opacity: 0, width: 0 }}
                         animate={{ opacity: 1, width: 'auto' }}
                         exit={{ opacity: 0, width: 0 }}
-                        transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
+                        transition={{ duration: 0.2, ease: "easeOut" }}
                         className="flex flex-col sm:flex-row items-center overflow-hidden mt-2 sm:mt-0 pb-2 sm:pb-0 px-2 sm:px-0 gap-2 sm:gap-0"
                       >
                         <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 mx-2 hidden sm:block"></div>
                         
-                        {/* 🔥 FIX: Fechas Clickeables y con Límite anti-futuro */}
                         {/* 🔥 Fecha de Inicio */}
                         <CustomDatePicker
                           value={startDate}
@@ -411,7 +320,7 @@ export const ExpensesPage = () => {
               </div>
             </header>
 
-            {/* 🔥 CONTENEDOR PRINCIPAL CON SCROLL INDEPENDIENTE EN ESCRITORIO (Igual a Usuarios) */}
+            {/* 🔥 CONTENEDOR PRINCIPAL CON SCROLL INDEPENDIENTE EN ESCRITORIO */}
             <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden custom-scrollbar pb-16 lg:pb-0 relative z-10">
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-full lg:min-h-0 lg:grid-rows-[minmax(0,1fr)] lg:px-0.5 lg:pb-2">
                 
@@ -433,8 +342,7 @@ export const ExpensesPage = () => {
                     <div>
                       <label className="block text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/50 tracking-widest mb-2 transition-colors">Fecha del Gasto</label>
                       <div className="flex items-center gap-2">
-                        {/* 🔥 FIX: Clickeable y Límite anti-futuro en Formulario */}
-                       <CustomDatePicker
+                        <CustomDatePicker
                           value={expenseDate}
                           max={maxDateLimit}
                           onChange={(val) => setExpenseDate(val)}
@@ -447,7 +355,7 @@ export const ExpensesPage = () => {
                         <motion.button 
                           type="button"
                           whileTap={{ scale: 0.95 }}
-                          onClick={() => setExpenseDate(formatLocalInputDate(getMexicoCityDate()))}
+                          onClick={() => setExpenseDate(getMexicoTodayYMD())}
                           className="px-4 py-3.5 bg-gray-100 dark:bg-gray-800 md:hover:bg-gray-200 dark:md:hover:bg-gray-700 lya:bg-lya-border/20 lya:md:hover:bg-lya-border/40 text-gray-700 dark:text-gray-300 lya:text-lya-text rounded-xl transition-colors font-bold shadow-sm text-sm shrink-0"
                         >
                           Hoy
@@ -669,7 +577,7 @@ export const ExpensesPage = () => {
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
+              transition={{ duration: 0.2, ease: "easeOut" }}
               onClick={() => {
                 if (actionLoadingId !== cancelModal.expenseId) {
                   setCancelModal({ isOpen: false, expenseId: null, reason: '' });
@@ -681,7 +589,7 @@ export const ExpensesPage = () => {
               initial={{ scale: 0.95, opacity: 0, y: 10 }} 
               animate={{ scale: 1, opacity: 1, y: 0 }} 
               exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Sin resorte
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="bg-white dark:bg-gray-900 lya:bg-lya-surface p-8 rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-[400px] flex flex-col items-center text-center border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 transition-colors"
             >
               <div className="w-16 h-16 bg-red-100 dark:bg-red-500/20 text-red-500 lya:bg-red-500/20 mx-auto rounded-full flex items-center justify-center mb-5 shadow-sm">
@@ -745,7 +653,7 @@ export const ExpensesPage = () => {
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX
+              transition={{ duration: 0.2, ease: "easeOut" }}
               onClick={() => setIsTrashOpen(false)}
               className="absolute inset-0 bg-gray-900/40 dark:bg-black/60 lya:bg-lya-dark/50 backdrop-blur-sm transition-colors"
             />
@@ -753,7 +661,7 @@ export const ExpensesPage = () => {
               initial={{ scale: 0.95, opacity: 0, y: 20 }} 
               animate={{ scale: 1, opacity: 1, y: 0 }} 
               exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Sin resorte
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-4xl flex flex-col max-h-[85vh] border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 transition-colors overflow-hidden"
             >
               <div className="p-6 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex justify-between items-center bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg/50 shrink-0 transition-colors">

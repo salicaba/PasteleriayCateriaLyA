@@ -9,19 +9,9 @@ import { TicketCancelledItems } from './components/ticket/TicketCancelledItems';
 import { TicketBottomBar } from './components/ticket/TicketBottomBar';
 import { TicketCartGroup } from './components/ticket/TicketCartGroup';
 import { ConfirmActionModal } from './modals/ConfirmActionModal';
+import { parseAccountName } from '../../../utils/accountUtils';
 
 // 🔥 CEREBRO EXTRACTOR VISUAL
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
-};
 
 const isInternalMetaPrep = (prep) =>
   !prep ||

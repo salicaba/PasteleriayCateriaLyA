@@ -11,6 +11,7 @@ export const CustomSelectDropdown = ({
   icon: Icon = null,
   placeholder = 'Seleccionar...',
   className = '',
+  buttonClassName = '',
   disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -28,11 +29,14 @@ export const CustomSelectDropdown = ({
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
     const openUp = spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow;
+    const width = Math.max(rect.width, 180);
+    const margin = 12;
+    const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
 
     setMenuStyle({
       top: openUp ? rect.top - 8 : rect.bottom + 8,
-      left: rect.left,
-      width: rect.width,
+      left,
+      width,
       openUp,
     });
   }, [options.length]);
@@ -82,7 +86,7 @@ export const CustomSelectDropdown = ({
           isOpen
             ? 'border-orange-400 dark:border-orange-500 lya:border-lya-primary ring-2 ring-orange-500/15 lya:ring-lya-primary/20 shadow-sm'
             : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/40 md:hover:border-gray-300 dark:md:hover:border-gray-700'
-        }`}
+        } ${buttonClassName}`}
       >
         <div className="flex items-center gap-2 min-w-0">
           {Icon && (

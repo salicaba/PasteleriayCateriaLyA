@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import clsx from 'clsx';
 
 import client from '../../../api/client';
+import { parseAccountData } from '../../../utils/accountUtils';
 
 // Subcomponente dedicado para renderizar el CODE128 nítido dentro de AnimatePresence
 function PosTicketBarcode({ value, isMixed = false }) {
@@ -54,30 +55,6 @@ function PosTicketBarcode({ value, isMixed = false }) {
     </div>
   );
 }
-
-// 🔥 CEREBRO EXTRACTOR: Separa quirúrgicamente el nombre del teléfono
-const parseAccountData = (str) => {
-  if (!str) return { name: 'General', phone: '' };
-  const s = String(str);
-
-  if (s.includes(' | ')) {
-    const parts = s.split(' | ');
-    const name = parts[0].trim();
-    const phone = parts[1].replace(/\D/g, '');
-    return { name, phone: phone.length >= 10 ? phone.slice(0, 10) : '' };
-  }
-
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) {
-      const name = parts.slice(0, -1).join(' - ').trim();
-      return { name, phone: possiblePhone.slice(0, 10) };
-    }
-  }
-
-  return { name: s, phone: '' };
-};
 
 // 🔥 FILTRO DE METADATA INTERNA: evita guiones vacíos por banderas de pago/promo/liberación
 const isInternalMetaPrep = (prep) =>

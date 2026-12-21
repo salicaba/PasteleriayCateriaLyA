@@ -18,6 +18,7 @@ import { TicketPreviewModal } from './TicketPreviewModal';
 import MenuLoader from '../../../components/animations/MenuLoader';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { decodeScannedSku, hasProductOptions } from '../../../utils/skuBarcodeHelper';
+import { parseAccountName } from '../../../utils/accountUtils';
 
 // Pitido sutil de confirmación al escanear con la pistola (totalmente no bloqueante)
 const playScanBeep = (isError = false) => {
@@ -39,18 +40,6 @@ const playScanBeep = (isError = false) => {
   } catch {
     // Ignoramos si el navegador bloquea audio antes de interacción
   }
-};
-
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
 };
 
 const getPromoRuleDescription = (promo) => {

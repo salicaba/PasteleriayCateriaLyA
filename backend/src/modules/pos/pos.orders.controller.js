@@ -4,20 +4,7 @@ import Order from './Order.model.js';
 import OrderItem from './OrderItem.model.js';
 import Product from '../menu/Product.model.js';
 import Table from './Table.model.js';
-
-const cleanAccountBase = (str) => String(str || '').split(' | ')[0].split(' - ')[0].trim().toLowerCase();
-
-const parseAccountDisplayName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s.trim();
-};
+import { cleanAccountBase, parseAccountName } from './pos.utils.js';
 
 // ==========================================
 // 🧙‍♂️ UTILIDAD: DESEMPAQUETAR METADATA DE PROMOCIÓN, PAGO Y LIBERACIÓN
@@ -845,7 +832,7 @@ export const checkOrderStatus = async (req, res) => {
           );
 
           if (movedQtyFromThisClient > 0) {
-            const destName = parseAccountDisplayName(plainOther.cuenta);
+            const destName = parseAccountName(plainOther.cuenta);
             transferredToSet.add(destName);
 
             const unitPrice = Number(plainOther.subtotal || 0) / (plainOther.quantity || 1);

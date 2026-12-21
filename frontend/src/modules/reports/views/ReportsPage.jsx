@@ -1,5 +1,5 @@
 // frontend/src/modules/reports/views/ReportsPage.jsx
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Calendar as CalendarIcon, TrendingUp, TrendingDown, DollarSign, 
@@ -14,6 +14,12 @@ import {
 import { useReportsController } from '../controllers/useReportsController';
 import { useTheme } from '../../../hooks/useTheme';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import {
+  formatLocalInputDate,
+  getMexicoTodayYMD,
+  getMexicoDateRangeByPreset,
+} from '../../../utils/dateUtils';
 
 const COLORS = {
   primary: ['#f97316', '#8b5cf6', '#10b981', '#0ea5e9'], 
@@ -33,82 +39,6 @@ const OPEX_TRANSLATIONS = {
   'OTHER': 'Otros Gastos',
   'REFUND': 'Reembolsos / Devoluciones',
   'NONE': 'Sin Categoría'
-};
-
-const ThemedDropdown = ({ value, onChange, options, icon: Icon, containerClassName = '', buttonClassName = '' }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setIsOpen(false);
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
-
-  const selected = options.find((o) => o.value === value);
-
-  return (
-    <div className={`relative ${containerClassName}`} ref={dropdownRef}>
-      <button 
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        className={`flex items-center text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text outline-none cursor-pointer w-full transition-colors ${buttonClassName}`}
-      >
-        <div className="flex items-center min-w-0 truncate">
-          {Icon && <Icon size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-primary mr-2 shrink-0" />}
-          <span className="truncate">{selected?.label}</span>
-        </div>
-        <ChevronDown
-          size={14}
-          className={`text-gray-400 dark:text-gray-500 ml-2 shrink-0 transition-transform duration-200 ${
-            isOpen ? 'rotate-180 text-orange-500 lya:text-lya-primary' : ''
-          }`}
-        />
-      </button>
-
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div 
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className="absolute z-[100] top-full mt-2 left-0 right-0 w-full bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl shadow-gray-900/10 dark:shadow-black/30 overflow-hidden py-1.5"
-          >
-            {options.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  onChange(opt.value);
-                  setIsOpen(false);
-                }}
-                className={`w-full text-left px-4 py-2.5 text-sm transition-colors outline-none ${
-                  value === opt.value 
-                    ? 'bg-orange-50 dark:bg-gray-700 lya:bg-lya-primary/15 text-orange-600 dark:text-white lya:text-lya-primary font-black' 
-                    : 'text-gray-600 dark:text-gray-300 lya:text-lya-text font-bold md:hover:bg-gray-50 dark:md:hover:bg-gray-700/50 lya:md:hover:bg-lya-bg/50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
 };
 
 const KPICard = ({ title, amount, trend, icon: Icon, type, delay }) => {
@@ -184,34 +114,7 @@ export const ReportsPage = () => {
 
   const handleRangeChange = (val) => {
     setTimeRange(val);
-    const nowStr = new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' });
-    const now = new Date(nowStr);
-    let start = new Date(nowStr);
-    let end = new Date(nowStr);
-
-    switch(val) {
-      case 'today':
-        start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999); break;
-      case 'yesterday':
-        start.setDate(now.getDate() - 1); start.setHours(0, 0, 0, 0);
-        end.setDate(now.getDate() - 1); end.setHours(23, 59, 59, 999); break;
-      case 'this_week':
-        const firstDay = now.getDate() - now.getDay();
-        start.setDate(firstDay); start.setHours(0, 0, 0, 0);
-        end.setDate(firstDay + 6); end.setHours(23, 59, 59, 999); break;
-      case 'this_month':
-        start = new Date(now.getFullYear(), now.getMonth(), 1, 0,0,0,0);
-        end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23,59,59,999); break; 
-      case 'last_month':
-        start = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0,0,0,0);
-        end = new Date(now.getFullYear(), now.getMonth(), 0, 23,59,59,999); break;
-      case 'custom':
-        // 🔥 FIX: Del 1er día del mes actual, hasta el día de HOY (evita el futuro)
-        start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-        end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-        break; 
-      default: break;
-    }
+    const { start, end } = getMexicoDateRangeByPreset(val);
     setDateRange({ start, end });
   };
 
@@ -326,18 +229,7 @@ export const ReportsPage = () => {
   const trends = chartData?.trends || {};
   const ticketDiscounts = chartData?.ticketDiscounts || { total: 0, count: 0, posGrossTotal: 0, posNetTotal: 0 };
 
-  // 🔥 CONSTANTES Y FORMATEADORES ADENTRO DEL COMPONENTE PRINCIPAL
-  const todayForLimit = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-  const maxDateLimit = `${todayForLimit.getFullYear()}-${String(todayForLimit.getMonth() + 1).padStart(2, '0')}-${String(todayForLimit.getDate()).padStart(2, '0')}`;
-
-  const formatLocalInputDate = (dateObj) => {
-    if (!dateObj || isNaN(dateObj)) return '';
-    const y = dateObj.getFullYear();
-    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
-
+  const maxDateLimit = getMexicoTodayYMD();
   const startDateStr = formatLocalInputDate(dateRange.start);
   const endDateStr = formatLocalInputDate(dateRange.end);
 
@@ -388,7 +280,7 @@ export const ReportsPage = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl p-1 shadow-inner transition-colors w-full sm:w-auto">
-            <ThemedDropdown
+            <CustomSelectDropdown
               value={timeRange}
               onChange={handleRangeChange}
               icon={CalendarIcon}
@@ -400,8 +292,8 @@ export const ReportsPage = () => {
                 { value: 'last_month', label: 'Mes Anterior' },
                 { value: 'custom', label: 'Personalizado...' }
               ]}
-              containerClassName="w-full sm:w-[195px]"
-              buttonClassName="justify-between px-3 py-1.5 rounded-lg"
+              className="w-full sm:w-[195px]"
+              buttonClassName="!bg-transparent !border-transparent !shadow-none !ring-0 !px-3 !py-1.5 !rounded-lg !text-sm !text-gray-700 dark:!text-gray-200 lya:!text-lya-text"
             />
             <AnimatePresence>
               {timeRange === 'custom' && (
@@ -693,12 +585,12 @@ export const ReportsPage = () => {
                     </div>
                   </div>
 
-                  {/* Filtro Select (Top N) con Componente Tematizado */}
+                  {/* Filtro Select (Top N) */}
                   <div className="flex-1 min-w-[200px]">
                     <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mb-2 uppercase tracking-wider">
                       Clasificación / Rango
                     </label>
-                    <ThemedDropdown
+                    <CustomSelectDropdown
                       value={productFilter}
                       onChange={setProductFilter}
                       icon={Filter}
@@ -710,8 +602,8 @@ export const ReportsPage = () => {
                         { value: 'SOLD', label: 'Solo elementos con ventas' },
                         { value: 'ALL', label: 'Todo el catálogo histórico' }
                       ]}
-                      containerClassName="w-full relative z-[60]"
-                      buttonClassName="w-full justify-between bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 rounded-xl px-4 py-2.5 focus:border-orange-500 dark:focus:border-orange-400 lya:focus:border-lya-primary focus:ring-1 focus:ring-orange-500 lya:focus:ring-lya-primary shadow-sm"
+                      className="w-full"
+                      buttonClassName="shadow-sm"
                     />
                   </div>
                 </div>

@@ -7,24 +7,44 @@ import Table from './Table.model.js';
 import Transaction from '../cash/Transaction.model.js';
 import User from '../users/User.model.js';
 import { ThermalPrinter, PrinterTypes, CharacterSet } from 'node-thermal-printer';
+import { parseAccountName, isPasteleriaDepartamento } from './pos.utils.js';
 
 // =========================================================================
-// 🌐 UTILIDAD: FECHA LOCAL ESTRICTA (CHIAPAS / CDMX)
+// 🌐 UTILIDAD: FECHA Y HORA LOCAL ESTRICTA (CHIAPAS / CDMX - LOCAL Y PRODUCCIÓN)
 // =========================================================================
-const getLocalNow = () => {
-  return new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
+const MEXICO_TZ = 'America/Mexico_City';
+
+const getMexicoTodayYMD = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: MEXICO_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return `${y}-${m}-${d}`;
 };
 
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
+const formatMexicoDateTime = (dateInput = new Date()) => {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return '';
+  const diaSemana = d.toLocaleDateString('es-MX', { weekday: 'long', timeZone: MEXICO_TZ });
+  const diaSemanaCap = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
+  const fechaFormateada = d.toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: MEXICO_TZ,
+  });
+  const horaFormateada = d.toLocaleTimeString('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: MEXICO_TZ,
+  });
+  return `${diaSemanaCap}, ${fechaFormateada} ${horaFormateada}`;
 };
 
 // 🔥 EXTRACTOR DE DESCUENTO DE TICKET GUARDADO EN NOTAS
@@ -45,16 +65,6 @@ const extractAccountTicketDiscount = (accountItems) => {
     } catch (e) {}
   }
   return null;
-};
-
-// 🔥 DETECTOR BLINDADO DE DEPARTAMENTO Y RESOLUCIÓN DE FOLIO/BARCODE
-const isPasteleriaDepartamento = (departamento) => {
-  if (!departamento) return false;
-  return String(departamento)
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .includes('PASTELERIA');
 };
 
 const resolvePosTicketFolios = (order, itemsList = []) => {
@@ -114,13 +124,7 @@ export const getTickets = async (req, res) => {
 // ==========================================
 export const getTodayTickets = async (req, res) => {
   try {
-    const localNow = getLocalNow();
-
-    const localYear = localNow.getFullYear();
-    const localMonth = String(localNow.getMonth() + 1).padStart(2, '0');
-    const localDay = String(localNow.getDate()).padStart(2, '0');
-
-    const todayStr = `${localYear}-${localMonth}-${localDay}`;
+    const todayStr = getMexicoTodayYMD();
     const startOfDay = new Date(`${todayStr}T00:00:00.000-06:00`);
     const endOfDay = new Date(`${todayStr}T23:59:59.999-06:00`);
 
@@ -232,12 +236,7 @@ export const printOrderTicket = async (req, res) => {
     printer.bold(false);
     printer.drawLine();
 
-    const d = getLocalNow();
-    const diaSemana = d.toLocaleDateString('es-MX', { weekday: 'long', timeZone: 'America/Mexico_City' });
-    const diaSemanaCap = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
-    const fechaFormateada = d.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Mexico_City' });
-    const horaFormateada = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'America/Mexico_City' });
-    const currentDateTimeStr = `${diaSemanaCap}, ${fechaFormateada} ${horaFormateada}`;
+    const currentDateTimeStr = formatMexicoDateTime(new Date());
     const fechaImpresion = currentDateTimeStr.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
     printer.alignLeft();
@@ -468,15 +467,7 @@ export const shareOrderTicket = async (req, res) => {
     const totalAmount = Math.max(0, rawTotalAmount - totalDiscountSum);
 
     const nombreCliente = parseAccountName(order.clientName || (cuentaSeleccionada !== 'Todas' ? cuentaSeleccionada : 'Público General'));
-
-    const rawDate = new Date(order.createdAt);
-    const d = new Date(rawDate.toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-
-    const diaSemana = d.toLocaleDateString('es-MX', { weekday: 'long', timeZone: 'America/Mexico_City' });
-    const diaSemanaCap = diaSemana.charAt(0).toUpperCase() + diaSemana.slice(1);
-    const fechaFormateada = d.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Mexico_City' });
-    const horaFormateada = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'America/Mexico_City' });
-    const dateStr = `${diaSemanaCap}, ${fechaFormateada} ${horaFormateada}`;
+    const dateStr = formatMexicoDateTime(order.createdAt);
 
     let isLlevar = order.orderType === 'LLEVAR';
     let rawId = String(order.ticketId || '');

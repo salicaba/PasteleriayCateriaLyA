@@ -3,18 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Banknote, Smartphone, CheckCircle, Calculator, LayoutList, User, MessageCircle, Loader2, AlertCircle, Lock, Clock } from 'lucide-react';
 import client from '../../../api/client'; 
-
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
-};
+import { parseAccountName } from '../../../utils/accountUtils';
 
 const modalVariants = {
   hidden: { scale: 0.95, opacity: 0, y: 15 },

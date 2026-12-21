@@ -1,44 +1,16 @@
 // backend/src/modules/pos/pos.payments.controller.js
-import { getIO } from '../../config/socket.js'; 
+import { getIO } from '../../config/socket.js';
 import Order from './Order.model.js';
 import Table from './Table.model.js';
 import Transaction from '../cash/Transaction.model.js';
 import Product from '../menu/Product.model.js';
-
-const cleanAccountBase = (str) => String(str || '').split(' | ')[0].split(' - ')[0].trim().toLowerCase();
-
-// 🔥 CEREBRO EXTRACTOR VISUAL
-const parseAccountName = (str) => {
-  if (!str) return 'General';
-  const s = String(str);
-  if (s.includes(' | ')) return s.split(' | ')[0].trim();
-  if (s.includes(' - ')) {
-    const parts = s.split(' - ');
-    const possiblePhone = parts[parts.length - 1].replace(/\D/g, '');
-    if (possiblePhone.length >= 10) return parts.slice(0, -1).join(' - ').trim();
-  }
-  return s;
-};
-
-// 🔥 Verifica si un ítem ya tiene sello de pagado en sus notas
-const isItemMarkedPaid = (item) => {
-  try {
-    const notes = JSON.parse(item.notes || '[]');
-    return Array.isArray(notes) && notes.some(n => n && n._isPaid);
-  } catch (e) {
-    return false;
-  }
-};
-
-// 🔥 DETECTOR BLINDADO DE DEPARTAMENTO (ignora tildes y mayúsculas)
-const isPasteleriaDepartamento = (departamento) => {
-  if (!departamento) return false;
-  const norm = String(departamento)
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-  return norm.includes('PASTELERIA');
-};
+import {
+  cleanAccountBase,
+  parseAccountName,
+  isPasteleriaDepartamento,
+  isItemMarkedPaid,
+  isItemMarkedReleased,
+} from './pos.utils.js';
 
 // ==========================================
 // 💰 REGISTRAR PAGO (Parcial o Total)
@@ -55,12 +27,9 @@ export const payOrder = async (req, res) => {
     if (!order) return res.status(404).json({ message: 'Orden no encontrada' });
     
     const orderItems = order.items || [];
-    const activeItems = orderItems.filter(i => (i.status === 'ACTIVE' || !i.status) && ! (() => {
-      try {
-        const n = JSON.parse(i.notes || '[]');
-        return Array.isArray(n) && n.some(x => x && x._isReleased);
-      } catch (e) { return false; }
-    })());
+    const activeItems = orderItems.filter(
+      (i) => (i.status === 'ACTIVE' || !i.status) && !isItemMarkedReleased(i)
+    );
 
     // Reconstruimos las cuentas que ya estaban pagadas previamente (por columna o por sello _isPaid en sus ítems)
     const allOrderAccounts = Array.from(new Set(activeItems.map(i => i.cuenta || 'General')));

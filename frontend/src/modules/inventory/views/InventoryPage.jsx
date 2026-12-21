@@ -1,68 +1,24 @@
 // src/modules/inventory/views/InventoryPage.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { PackagePlus, Search, AlertCircle, Boxes, Loader2, CheckCircle2, TrendingUp, History, Calendar, Wallet, ChevronDown, Activity, Trash2, ArchiveRestore, X, AlertTriangle } from 'lucide-react';
+import { PackagePlus, Search, AlertCircle, Boxes, Loader2, CheckCircle2, TrendingUp, History, Calendar, Wallet, Activity, Trash2, ArchiveRestore, X, AlertTriangle } from 'lucide-react';
 import { useInventoryController } from '../controllers/useInventoryController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { socket } from '../../../api/socket';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
+import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import { getMexicoTodayYMD, getMexicoDateRangeByPreset } from '../../../utils/dateUtils';
 import NewItemModal from './NewItemModal';
 import ItemDetailsModal from './ItemDetailsModal';
 
-// 🔥 FIX: Formateador y Timezone para evitar brincos UTC
-const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-
-const formatLocalInputDate = (dateObj) => {
-  if (!dateObj || isNaN(dateObj)) return '';
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const getDates = (filter) => {
-  const now = getMexicoCityDate();
-  let start = new Date(now);
-  let end = new Date(now);
-
-  switch (filter) {
-    case 'today':
-      break;
-    case 'yesterday':
-      start.setDate(now.getDate() - 1);
-      end.setDate(now.getDate() - 1);
-      break;
-    case 'week':
-      const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-      start = new Date(now.setDate(diff));
-      end = new Date(now); 
-      break;
-    case 'month':
-      start = new Date(now.getFullYear(), now.getMonth(), 1);
-      end = new Date(now); // 🔥 FIX: Hasta el día de hoy, no al final del mes vacío
-      break;
-    case 'lastMonth':
-      start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      end = new Date(now.getFullYear(), now.getMonth(), 0);
-      break;
-    default:
-      break;
-  }
-  return {
-    startDate: formatLocalInputDate(start),
-    endDate: formatLocalInputDate(end)
-  };
-};
-
-const filterLabels = {
-  today: 'Hoy',
-  yesterday: 'Ayer',
-  week: 'Esta Semana',
-  month: 'Este Mes',
-  lastMonth: 'Mes Anterior',
-  custom: 'Personalizado...'
-};
+const TIME_FILTER_OPTIONS = [
+  { value: 'today', label: 'Hoy' },
+  { value: 'yesterday', label: 'Ayer' },
+  { value: 'week', label: 'Esta Semana' },
+  { value: 'month', label: 'Este Mes' },
+  { value: 'lastMonth', label: 'Mes Anterior' },
+  { value: 'custom', label: 'Personalizado...' },
+];
 
 export default function InventoryPage() {
   const controller = useInventoryController();
@@ -70,12 +26,11 @@ export default function InventoryPage() {
     inventory, isLoading, createItem, successScreen, 
     globalKardex, globalKpiSpent, globalKpiOut, isKardexLoading, fetchGlobalKardex 
   } = controller; 
-  
+
   const [activeTab, setActiveTab] = useState('catalog'); 
   const [timeFilter, setTimeFilter] = useState('month'); 
-  const [isDateMenuOpen, setIsDateMenuOpen] = useState(false);
   const [customDates, setCustomDates] = useState(() => {
-    const { startDate, endDate } = getDates('month');
+    const { startDate, endDate } = getMexicoDateRangeByPreset('month');
     return { start: startDate, end: endDate };
   });
 
@@ -83,14 +38,13 @@ export default function InventoryPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   // 🔥 Guardamos el ID para que el modal siempre reciba el insumo actualizado en tiempo real
   const [selectedItemId, setSelectedItemId] = useState(null);
-  
+
   const [isFullScreenLoader, setIsFullScreenLoader] = useState(true);
   const [notification, setNotification] = useState(null);
   const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [cancelModal, setCancelModal] = useState({ isOpen: false, txId: null, reason: '' });
   const [actionLoadingId, setActionLoadingId] = useState(null);
-  
-  const dropdownRef = useRef(null);
+
   const kardexSyncTimerRef = useRef(null);
 
   const selectedItem = selectedItemId
@@ -133,9 +87,7 @@ export default function InventoryPage() {
     }
   }, [selectedItemId, selectedItem, isLoading]);
 
-  // 🔥 LÍMITE DE FECHA: Calculamos "Hoy" en Chiapas para bloquear el futuro
-  const todayForLimit = getMexicoCityDate();
-  const maxDateLimit = formatLocalInputDate(todayForLimit);
+  const maxDateLimit = getMexicoTodayYMD();
 
   const showNotification = (message, type = 'success') => {
     setNotification({ message, type });
@@ -150,23 +102,13 @@ export default function InventoryPage() {
   }, [isLoading]);
 
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsDateMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  useEffect(() => {
     if (activeTab === 'kardex') {
       if (timeFilter === 'custom') {
         if (customDates.start && customDates.end) {
           fetchGlobalKardex(customDates.start, customDates.end, false);
         }
       } else {
-        const { startDate, endDate } = getDates(timeFilter);
+        const { startDate, endDate } = getMexicoDateRangeByPreset(timeFilter);
         fetchGlobalKardex(startDate, endDate, false);
       }
     }
@@ -184,7 +126,7 @@ export default function InventoryPage() {
             fetchGlobalKardex(customDates.start, customDates.end, true);
           }
         } else {
-          const { startDate, endDate } = getDates(timeFilter);
+          const { startDate, endDate } = getMexicoDateRangeByPreset(timeFilter);
           fetchGlobalKardex(startDate, endDate, true);
         }
       }, 150);
@@ -218,7 +160,9 @@ export default function InventoryPage() {
       if (res.success) {
         showNotification('Movimiento anulado. El stock ha regresado.', 'success');
         setCancelModal({ isOpen: false, txId: null, reason: '' });
-        const { startDate, endDate } = timeFilter === 'custom' ? {startDate: customDates.start, endDate: customDates.end} : getDates(timeFilter);
+        const { startDate, endDate } = timeFilter === 'custom'
+          ? { startDate: customDates.start, endDate: customDates.end }
+          : getMexicoDateRangeByPreset(timeFilter);
         await fetchGlobalKardex(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo anular el movimiento', 'error');
@@ -234,7 +178,9 @@ export default function InventoryPage() {
       const res = await controller.restoreKardexTransaction(id);
       if (res.success) {
         showNotification('Movimiento restaurado en Kardex.', 'success');
-        const { startDate, endDate } = timeFilter === 'custom' ? {startDate: customDates.start, endDate: customDates.end} : getDates(timeFilter);
+        const { startDate, endDate } = timeFilter === 'custom'
+          ? { startDate: customDates.start, endDate: customDates.end }
+          : getMexicoDateRangeByPreset(timeFilter);
         await fetchGlobalKardex(startDate, endDate, true);
       } else {
         showNotification(res.error || 'No se pudo restaurar el movimiento', 'error');
@@ -285,7 +231,7 @@ export default function InventoryPage() {
               initial={{ opacity: 0, y: -50, scale: 0.9 }} 
               animate={{ opacity: 1, y: 0, scale: 1 }} 
               exit={{ opacity: 0, scale: 0.9, y: -20 }}
-              transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Transición suave
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className={`bg-white dark:bg-gray-900 lya:bg-lya-surface text-gray-800 dark:text-white lya:text-lya-text px-6 py-4 rounded-full shadow-2xl flex items-center gap-3 font-bold border pointer-events-auto transition-colors ${
                 notification?.type === 'error' ? 'border-red-100 dark:border-red-900/30 lya:border-red-500/30' : 'border-emerald-100 dark:border-emerald-900/30 lya:border-lya-primary/30'
               }`}
@@ -313,7 +259,7 @@ export default function InventoryPage() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Salida limpia y suave del loader
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="absolute inset-0 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg transition-colors duration-300 z-[100]"
           >
             <motion.div
@@ -335,7 +281,7 @@ export default function InventoryPage() {
             key="main-content"
             initial={{ opacity: 0, y: 10 }} 
             animate={{ opacity: 1, y: 0 }} 
-            transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Adiós al resorte en la carga principal
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="h-full w-full flex-1 flex flex-col overflow-hidden bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg p-4 md:p-8 transition-colors duration-300 relative"
           >
             <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 bg-white dark:bg-gray-900 lya:bg-lya-surface p-6 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 shrink-0 z-10 relative transition-colors">
@@ -348,7 +294,7 @@ export default function InventoryPage() {
                   <p className="text-sm font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-1 line-clamp-2 transition-colors text-justify">Controla existencias, movimientos y valorización de 𝓛𝔂𝓪.</p>
                 </div>
               </div>
-              
+
               <div className="flex bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg p-1 rounded-2xl w-full md:w-auto shrink-0 transition-colors">
                 <motion.button
                   whileTap={{ scale: 0.95 }}
@@ -368,11 +314,11 @@ export default function InventoryPage() {
             </header>
 
             <div className="flex-1 flex flex-col overflow-hidden relative">
-              
+
               {/* ================== VISTA 1: CATÁLOGO ================== */}
               {activeTab === 'catalog' && (
                 <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: "easeOut" }} className="h-full flex flex-col bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 overflow-hidden relative transition-colors">
-                  
+
                   {isLoading && !isFullScreenLoader && (
                     <div className="absolute inset-0 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 lya:bg-lya-surface/60 backdrop-blur-sm z-30 rounded-[2rem]">
                       <Loader2 className="animate-spin text-blue-500 dark:text-blue-400 lya:text-lya-secondary" size={32} />
@@ -489,47 +435,17 @@ export default function InventoryPage() {
               {/* ================== VISTA 2: KARDEX GLOBAL ================== */}
               {activeTab === 'kardex' && (
                 <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease: "easeOut" }} className="h-full flex flex-col gap-4 lg:gap-6 overflow-hidden relative">
-                  
+
                   {/* Controles Fijos */}
                   <div className="shrink-0 bg-white dark:bg-gray-900 lya:bg-lya-surface p-4 rounded-[2rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex flex-wrap gap-4 items-center transition-colors">
-                    <div className="relative shrink-0" ref={dropdownRef}>
-                      <motion.button
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => setIsDateMenuOpen(!isDateMenuOpen)}
-                        className="flex items-center justify-between w-48 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 rounded-xl px-4 py-2.5 text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text transition-colors md:hover:bg-gray-100 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-border/20"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Calendar size={16} />
-                          <span>{filterLabels[timeFilter]}</span>
-                        </div>
-                        <ChevronDown size={16} className={`transition-transform duration-300 ${isDateMenuOpen ? 'rotate-180' : ''}`} />
-                      </motion.button>
-
-                      <AnimatePresence>
-                        {isDateMenuOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: -10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -10 }}
-                            transition={{ duration: 0.15, ease: "easeOut" }} // 🔥 FIX: Transición de dropdown
-                            className="absolute top-full left-0 mt-2 w-48 bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-2xl shadow-xl z-50 overflow-hidden transition-colors"
-                          >
-                            {Object.entries(filterLabels).map(([key, label]) => (
-                              <button
-                                key={key}
-                                onClick={() => {
-                                  setTimeFilter(key);
-                                  setIsDateMenuOpen(false);
-                                }}
-                                className={`w-full text-left px-4 py-3 text-sm font-medium transition-colors md:hover:bg-gray-50 dark:md:hover:bg-gray-700/50 lya:hover:bg-lya-bg/50 ${timeFilter === key ? 'bg-blue-50 dark:bg-blue-500/10 lya:bg-lya-secondary/10 text-blue-600 dark:text-blue-400 lya:text-lya-secondary font-bold' : 'text-gray-700 dark:text-gray-300 lya:text-lya-text'}`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
+                    <CustomSelectDropdown
+                      value={timeFilter}
+                      onChange={setTimeFilter}
+                      icon={Calendar}
+                      options={TIME_FILTER_OPTIONS}
+                      className="w-48 shrink-0"
+                      buttonClassName="!py-2.5 !px-4 !text-sm !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/50 !text-gray-700 dark:!text-gray-200 lya:!text-lya-text"
+                    />
 
                     {timeFilter === 'custom' && (
                       <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="flex flex-wrap items-center gap-2 shrink-0">
@@ -597,7 +513,7 @@ export default function InventoryPage() {
 
                   {/* Panel Kardex Table */}
                   <div className="flex-1 flex flex-col overflow-hidden bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-sm border border-gray-100 dark:border-gray-800 lya:border-lya-border/30 relative transition-colors">
-                    
+
                     {isKardexLoading && !isFullScreenLoader && (
                       <div className="absolute inset-0 flex items-center justify-center bg-white/60 dark:bg-gray-900/60 lya:bg-lya-surface/60 backdrop-blur-sm z-30 rounded-[2.5rem]">
                         <Loader2 className="animate-spin text-blue-500 dark:text-blue-400 lya:text-lya-secondary" size={32} />
@@ -621,7 +537,7 @@ export default function InventoryPage() {
                         <Trash2 size={16} /> Papelera ({cancelledKardex.length})
                       </motion.button>
                     </div>
-                    
+
                     <div className="flex-1 overflow-y-auto custom-scrollbar relative">
                       <table className="w-full text-left border-collapse min-w-[800px]">
                         <thead className="sticky top-0 z-20 bg-white/95 dark:bg-gray-900/95 lya:bg-lya-surface/95 backdrop-blur-md shadow-sm transition-colors">
@@ -771,7 +687,7 @@ export default function InventoryPage() {
               </div>
               <div className="flex gap-3 w-full">
                 <motion.button whileTap={{ scale: 0.95 }} onClick={() => setCancelModal({ isOpen: false, txId: null, reason: '' })} disabled={actionLoadingId === cancelModal.txId} className="flex-[1] py-4 bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg hover:bg-gray-200 dark:hover:bg-gray-700 lya:hover:bg-lya-border/30 text-gray-700 dark:text-gray-300 lya:text-lya-text rounded-2xl font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed">Cancelar</motion.button>
-                
+
                 <motion.button whileTap={{ scale: 0.95 }} onClick={handleConfirmCancel} disabled={actionLoadingId === cancelModal.txId} className="flex-[1.5] py-4 bg-red-500 hover:bg-red-600 dark:bg-red-600 dark:hover:bg-red-500 text-white rounded-2xl font-bold transition-all shadow-lg shadow-red-500/30 dark:shadow-red-900/40 flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:shadow-none disabled:text-gray-500">
                   {actionLoadingId === cancelModal.txId ? (
                     <>
@@ -795,10 +711,9 @@ export default function InventoryPage() {
         {isTrashOpen && (
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease: "easeOut" }} onClick={() => setIsTrashOpen(false)} className="absolute inset-0 bg-gray-900/40 dark:bg-black/60 lya:bg-lya-dark/50 backdrop-blur-sm transition-colors" />
-            
-            {/* 🔥 FIX 1: Cambiamos a max-w-4xl para darle mayor amplitud y espacio al contenido */}
+
             <motion.div initial={{ scale: 0.95, opacity: 0, y: 20 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 20 }} transition={{ duration: 0.2, ease: "easeOut" }} className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] shadow-2xl relative z-10 w-full max-w-4xl flex flex-col max-h-[85vh] border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 overflow-hidden transition-colors">
-              
+
               <div className="p-6 border-b border-gray-100 dark:border-gray-800 lya:border-lya-border/30 flex justify-between items-center bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg/50 shrink-0 transition-colors">
                 <div className="flex items-center gap-3">
                   <div className="p-3 bg-red-100 dark:bg-red-900/30 lya:bg-red-500/10 rounded-2xl text-red-500 lya:text-red-500 shadow-sm border border-red-200 dark:border-red-800/50 lya:border-red-500/20"><Trash2 size={24} /></div>
@@ -819,15 +734,13 @@ export default function InventoryPage() {
                     <p className="text-gray-500 dark:text-gray-400 font-bold lya:text-lya-text/60 text-lg text-center">No hay movimientos anulados hoy.</p>
                   </div>
                 ) : (
-                  // 🔥 FIX 2: Usamos grid de 1 sola columna para que cada tarjeta respire a lo ancho
                   <div className="grid grid-cols-1 gap-4">
                     {cancelledKardex.map((tx) => (
                       <div key={tx.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-5 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[1.5rem] shadow-sm border border-red-100 dark:border-red-900/30 lya:border-red-500/20 opacity-80 md:hover:opacity-100 transition-opacity gap-4">
-                        
+
                         <div className="flex-1 min-w-0 pr-4">
-                          {/* 🔥 FIX 3: Texto sin truncarse de más para leer completo el nombre del insumo */}
                           <p className="font-bold text-base text-gray-800 dark:text-gray-200 lya:text-lya-text w-full">{tx.item?.name}</p>
-                          
+
                           <div className="flex flex-wrap items-center gap-x-3 mt-1.5">
                             <span className="text-xs font-medium text-gray-500 lya:text-lya-text/60 whitespace-nowrap">
                               Anulado: {new Date(tx.cancelledAt || tx.createdAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute:'2-digit' })}
@@ -837,7 +750,7 @@ export default function InventoryPage() {
                             </span>
                           </div>
                         </div>
-                        
+
                         <motion.button 
                           whileTap={{ scale: 0.95 }} 
                           onClick={() => handleRestore(tx.id)} 
