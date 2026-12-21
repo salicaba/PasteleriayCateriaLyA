@@ -6,6 +6,11 @@ import JsBarcode from 'jsbarcode';
 import client from '../../../api/client';
 import toast from 'react-hot-toast';
 import { SuccessScreen } from '../../cafeteria/views/SuccessScreen';
+import {
+  extractValidMexicoPhone,
+  buildPasteleriaWhatsappMessage,
+  openPasteleriaWhatsapp,
+} from '../utils/pasteleriaWhatsapp';
 
 // Subcomponente dedicado para renderizar el CODE128 nítido dentro de AnimatePresence
 function TicketBarcode({ value }) {
@@ -103,12 +108,7 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
 
   useEffect(() => {
     if (isOpen && pedido) {
-      const telLimpio = pedido.telefono?.replace(/\D/g, '') || '';
-      if (telLimpio.length >= 10) {
-        setPhoneNumber(telLimpio.slice(-10));
-      } else {
-        setPhoneNumber('');
-      }
+      setPhoneNumber(extractValidMexicoPhone(pedido.telefono));
     }
   }, [isOpen, pedido]);
 
@@ -161,50 +161,29 @@ export default function TicketPasteleriaModal({ isOpen, onClose, pedido, calcula
     if (lockWhatsAppRef.current) return;
     lockWhatsAppRef.current = true;
 
-    const shareLink = `https://pascaf-lya.vercel.app/api/pasteleria/ticket/${pedido.id}`;
+    const mensajeWhatsApp = buildPasteleriaWhatsappMessage({
+      pedido,
+      finanzas,
+      transferInfo,
+      mode: 'ticket',
+    });
 
-    let cuentasTexto = '';
-    if (finanzas.deuda > 0 && transferInfo?.bank_accounts?.length > 0) {
-      cuentasTexto = '\n\n*💳 Cuentas para depósito/transferencia:*\n';
-      transferInfo.bank_accounts.forEach((acc) => {
-        cuentasTexto += `\n🏦 *${acc.bank_name}*\nTitular: ${acc.account_holder}\nCuenta: ${acc.account_number}\n${acc.clabe ? `CLABE: ${acc.clabe}\n` : ''}`;
-      });
-      if (transferInfo.whatsapp_number) {
-        cuentasTexto += `\n📲 *Mandar comprobante al:* ${transferInfo.whatsapp_number}\n`;
-      }
-      cuentasTexto += `\n💡 _Importante: En el *concepto* de tu pago, por favor escribe tu folio: *${pedido.id}*_`;
-    }
+    openPasteleriaWhatsapp({
+      phone: phoneNumber,
+      message: mensajeWhatsApp,
+      onAfterOpen: () => {
+        setPaymentSuccessData({
+          title: '¡Enlace Creado!',
+          message: 'El ticket digital ha sido preparado para WhatsApp.',
+        });
 
-    const direccionTexto = `📍 *UBICACIÓN:* Segunda Calle Ote. Nte., Nuevo Mexico, 30540 Pijijiapan, Chis.\n🗺️ *VER MAPA:* https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a`;
-
-    const nombreCliente =
-      pedido.cliente && pedido.cliente.trim() !== ''
-        ? pedido.cliente.trim()
-        : 'nuestro cliente preferido';
-
-    const mensajeWhatsApp = `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n¡Hola! Agradecemos mucho tu preferencia. Aquí tienes tu ticket digital de pedido a nombre de *${nombreCliente}*:\n\n🔗 ${shareLink}\n\n*Total de la cuenta:* $${costoTotalNum.toFixed(2)}\n*Abonado:* $${finanzas.totalPagado.toFixed(2)}\n*Resta por pagar:* $${finanzas.deuda.toFixed(2)}${cuentasTexto}\n\n${direccionTexto}\n\n¡Esperamos verte pronto de nuevo! ✨`;
-
-    const appUrl = `whatsapp://send?phone=52${phoneNumber}&text=${encodeURIComponent(mensajeWhatsApp)}`;
-    const webUrl = `https://web.whatsapp.com/send?phone=52${phoneNumber}&text=${encodeURIComponent(mensajeWhatsApp)}`;
-
-    window.location.href = appUrl;
-
-    setTimeout(() => {
-      if (!document.hidden) {
-        window.open(webUrl, 'whatsapp_window');
-      }
-
-      setPaymentSuccessData({
-        title: '¡Enlace Creado!',
-        message: 'El ticket digital ha sido preparado para WhatsApp.',
-      });
-
-      setTimeout(() => {
-        setPaymentSuccessData(null);
-        lockWhatsAppRef.current = false;
-        onClose();
-      }, 1500);
-    }, 600);
+        setTimeout(() => {
+          setPaymentSuccessData(null);
+          lockWhatsAppRef.current = false;
+          onClose();
+        }, 1500);
+      },
+    });
   };
 
   const handlePrint = async () => {

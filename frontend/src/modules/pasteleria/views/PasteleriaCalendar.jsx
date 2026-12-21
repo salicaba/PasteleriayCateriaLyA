@@ -11,6 +11,12 @@ import {
 import { usePedidosController } from '../controllers/usePedidosController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { toLocalDateKey } from '../utils/pasteleriaLabelsPdf';
+import {
+  hasValidWhatsappPhone,
+  extractValidMexicoPhone,
+  buildPasteleriaWhatsappMessage,
+  openPasteleriaWhatsapp,
+} from '../utils/pasteleriaWhatsapp';
 import { CustomDatePicker } from '../../../components/CustomDatePicker';
 import NuevoPedidoModal from './NuevoPedidoModal';
 import TicketPasteleriaModal from './TicketPasteleriaModal';
@@ -66,12 +72,49 @@ export default function PasteleriaCalendar() {
   const [transferInfo, setTransferInfo] = useState(null);
   const [modalInputValue, setModalInputValue] = useState('');
   const lockRef = useRef(false);
+  const whatsappLockRef = useRef(false);
 
   const showToast = useCallback((msg, type = 'success') => {
     if (type === 'error') toast.error(msg);
     else if (type === 'warning') toast(msg, { icon: '⚠️' });
     else toast.success(msg);
   }, []);
+
+  // Precarga datos bancarios una vez al abrir la Agenda para el recordatorio por WhatsApp
+  useEffect(() => {
+    client.get('/settings')
+      .then((res) => { if (res.data) setTransferInfo(res.data); })
+      .catch((err) => console.error('Error al precargar datos bancarios:', err));
+  }, []);
+
+  const handleQuickWhatsappReminder = useCallback((pedido, finanzas) => {
+    if (whatsappLockRef.current) return;
+    const validPhone = extractValidMexicoPhone(pedido?.telefono);
+    if (!validPhone) {
+      toast.error('Este pedido no tiene un número de WhatsApp válido (10 dígitos).');
+      return;
+    }
+
+    whatsappLockRef.current = true;
+    const message = buildPasteleriaWhatsappMessage({
+      pedido,
+      finanzas,
+      transferInfo,
+      mode: 'reminder',
+    });
+
+    openPasteleriaWhatsapp({
+      phone: validPhone,
+      message,
+      onAfterOpen: () => {
+        setTimeout(() => {
+          whatsappLockRef.current = false;
+        }, 800);
+      },
+    });
+
+    toast.success('Abriendo WhatsApp con recordatorio...');
+  }, [transferInfo]);
 
   // 🔥 Escáner activo también desde la vista de Agenda
   const isScannerEnabled =
@@ -382,6 +425,8 @@ export default function PasteleriaCalendar() {
                   pedidosSeleccionados.map((pedido) => {
                     const finanzas = calcularFinanzas(pedido);
                     const isVitrina = pedido.tipoPedido === 'VITRINA';
+                    const isActivo = pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
+                    const canWhatsapp = isActivo && hasValidWhatsappPhone(pedido);
                     const catText = Array.isArray(pedido.categoria)
                       ? pedido.categoria.join(' / ')
                       : (pedido.categoria || 'Pastel');
@@ -389,8 +434,14 @@ export default function PasteleriaCalendar() {
                     let horaStr = '--:--';
                     if (pedido.fechaEntrega) {
                       const rawD = new Date(pedido.fechaEntrega);
-                      const localD = new Date(rawD.toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
-                      horaStr = localD.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+                      if (!isNaN(rawD.getTime())) {
+                        horaStr = rawD.toLocaleTimeString('es-MX', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true,
+                          timeZone: 'America/Mexico_City',
+                        });
+                      }
                     }
 
                     return (
@@ -484,6 +535,23 @@ export default function PasteleriaCalendar() {
                           )}
 
                           <div className="flex gap-2">
+                            {canWhatsapp && (
+                              <motion.button
+                                whileTap={{ scale: 0.9 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleQuickWhatsappReminder(pedido, finanzas);
+                                }}
+                                className="p-2 bg-[#25D366]/15 md:hover:bg-[#25D366]/25 text-[#25D366] rounded-xl transition-colors"
+                                title={
+                                  finanzas.deuda > 0
+                                    ? 'Recordar entrega y saldo por WhatsApp'
+                                    : 'Enviar recordatorio de entrega por WhatsApp'
+                                }
+                              >
+                                <MessageCircle size={16} />
+                              </motion.button>
+                            )}
                             <div className="p-2 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text rounded-xl" title="Ver Detalles">
                               <Eye size={16} />
                             </div>

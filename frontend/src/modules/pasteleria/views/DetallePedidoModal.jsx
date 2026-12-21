@@ -1,13 +1,19 @@
 // src/modules/pasteleria/views/DetallePedidoModal.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import toast from 'react-hot-toast';
 import {
   X, Calendar, Clock, User, Phone, MapPin, Edit3, Layers, DollarSign,
   CameraOff, ShoppingBasket, Camera, Smartphone, Landmark, MessageCircle,
   Image as ImageIcon, Loader2, PackageCheck, Banknote, Wallet, Calculator,
-  CheckCircle2, Ban, ScanBarcode, FileText, Store
+  CheckCircle2, Ban, ScanBarcode, FileText, Store, Bell
 } from 'lucide-react';
 import client from '../../../api/client';
+import {
+  extractValidMexicoPhone,
+  buildPasteleriaWhatsappMessage,
+  openPasteleriaWhatsapp,
+} from '../utils/pasteleriaWhatsapp';
 
 export default function DetallePedidoModal({
   isOpen,
@@ -34,8 +40,9 @@ export default function DetallePedidoModal({
   const [expressCliente, setExpressCliente] = useState('');
   const [expressTelefono, setExpressTelefono] = useState('');
 
-  // Candado asíncrono anti doble-clic
+  // Candados asíncronos anti doble-clic
   const lockRef = useRef(false);
+  const whatsappLockRef = useRef(false);
 
   useEffect(() => {
     if (isOpen && pedido) {
@@ -51,6 +58,7 @@ export default function DetallePedidoModal({
       setExpressCliente(pedido.cliente || '');
       setExpressTelefono(pedido.telefono || '');
       lockRef.current = false;
+      whatsappLockRef.current = false;
     }
   }, [isOpen, pedido?.id]);
 
@@ -111,10 +119,44 @@ export default function DetallePedidoModal({
     }
   };
 
+  const handleWhatsappFollowUp = (mode) => {
+    if (!pedido || whatsappLockRef.current) return;
+    const validPhone = extractValidMexicoPhone(pedido.telefono);
+    if (!validPhone) {
+      toast.error('Este pedido no tiene un número de WhatsApp válido (10 dígitos).');
+      return;
+    }
+
+    whatsappLockRef.current = true;
+    const message = buildPasteleriaWhatsappMessage({
+      pedido,
+      finanzas,
+      transferInfo,
+      mode,
+    });
+
+    openPasteleriaWhatsapp({
+      phone: validPhone,
+      message,
+      onAfterOpen: () => {
+        setTimeout(() => {
+          whatsappLockRef.current = false;
+        }, 800);
+      },
+    });
+
+    toast.success(
+      mode === 'ready'
+        ? 'Abriendo WhatsApp para avisar que el pedido está listo...'
+        : 'Abriendo WhatsApp con recordatorio del pedido...'
+    );
+  };
+
   if (!pedido) return null;
 
   const isVitrina = pedido.tipoPedido === 'VITRINA';
   const isActivo = pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
+  const validWhatsappPhone = extractValidMexicoPhone(pedido.telefono);
   const isImageLoading = pedido.imagenesReferencia === undefined;
   const tieneImagenes = Array.isArray(pedido.imagenesReferencia) && pedido.imagenesReferencia.length > 0;
 
@@ -325,6 +367,51 @@ export default function DetallePedidoModal({
                   </div>
                 </div>
               </div>
+
+              {/* Seguimiento rápido en 1 clic por WhatsApp */}
+              {isActivo && validWhatsappPhone && (
+                <div className="p-4 rounded-[1.75rem] bg-[#25D366]/10 dark:bg-[#25D366]/10 lya:bg-emerald-50/70 border border-[#25D366]/30 dark:border-[#25D366]/25 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                      <MessageCircle size={16} className="text-[#25D366] shrink-0" />
+                      <span className="text-[11px] font-black uppercase tracking-wider">
+                        Seguimiento por WhatsApp
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono font-bold text-emerald-700/80 dark:text-emerald-300/80">
+                      {validWhatsappPhone}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.97 }}
+                      disabled={isSubmitting || isLoadingEdit}
+                      onClick={() => handleWhatsappFollowUp('reminder')}
+                      className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 lya:text-lya-text font-black text-xs flex items-center justify-center gap-2 shadow-sm md:hover:bg-emerald-50 dark:md:hover:bg-emerald-900/20 transition-colors disabled:opacity-50"
+                    >
+                      <Bell size={15} className="text-[#25D366] shrink-0" />
+                      <span className="truncate">
+                        {deudaSegura > 0
+                          ? `Recordar Saldo ($${deudaSegura.toFixed(2)})`
+                          : 'Recordar Entrega'}
+                      </span>
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.97 }}
+                      disabled={isSubmitting || isLoadingEdit}
+                      onClick={() => handleWhatsappFollowUp('ready')}
+                      className="py-2.5 px-3.5 rounded-xl bg-[#25D366] md:hover:bg-[#1ebe5d] text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-[#25D366]/25 transition-colors disabled:opacity-50"
+                    >
+                      <CheckCircle2 size={15} className="shrink-0" />
+                      <span className="truncate">Avisar que ya está Listo</span>
+                    </motion.button>
+                  </div>
+                </div>
+              )}
 
               {/* Fecha y Entrega */}
               <div className="bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg p-5 rounded-[2rem] space-y-4 border border-gray-100 dark:border-gray-800 lya:border-lya-border/40">

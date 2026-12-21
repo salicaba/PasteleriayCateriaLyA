@@ -10,6 +10,12 @@ import {
 } from 'lucide-react';
 import { usePedidosController } from '../controllers/usePedidosController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
+import {
+  hasValidWhatsappPhone,
+  extractValidMexicoPhone,
+  buildPasteleriaWhatsappMessage,
+  openPasteleriaWhatsapp,
+} from '../utils/pasteleriaWhatsapp';
 import NuevoPedidoModal from './NuevoPedidoModal';
 import TicketPasteleriaModal from './TicketPasteleriaModal';
 import DetallePedidoModal from './DetallePedidoModal';
@@ -92,12 +98,49 @@ export default function PasteleriaDashboard() {
   const [labelsModal, setLabelsModal] = useState({ isOpen: false, initialSelectedIds: [] });
 
   const lockRef = useRef(false);
+  const whatsappLockRef = useRef(false);
 
   const showToast = useCallback((msg, type = 'success') => {
     if (type === 'error') toast.error(msg);
     else if (type === 'warning') toast(msg, { icon: '⚠️' });
     else toast.success(msg);
   }, []);
+
+  // Precargar datos bancarios una vez al entrar para que el recordatorio WhatsApp abra al instante
+  useEffect(() => {
+    client.get('/settings')
+      .then((res) => { if (res.data) setTransferInfo(res.data); })
+      .catch((err) => console.error('Error al precargar datos bancarios:', err));
+  }, []);
+
+  const handleQuickWhatsappReminder = useCallback((pedido, finanzas) => {
+    if (whatsappLockRef.current) return;
+    const validPhone = extractValidMexicoPhone(pedido?.telefono);
+    if (!validPhone) {
+      toast.error('Este pedido no tiene un número de WhatsApp válido (10 dígitos).');
+      return;
+    }
+
+    whatsappLockRef.current = true;
+    const message = buildPasteleriaWhatsappMessage({
+      pedido,
+      finanzas,
+      transferInfo,
+      mode: 'reminder',
+    });
+
+    openPasteleriaWhatsapp({
+      phone: validPhone,
+      message,
+      onAfterOpen: () => {
+        setTimeout(() => {
+          whatsappLockRef.current = false;
+        }, 800);
+      },
+    });
+
+    toast.success('Abriendo WhatsApp con recordatorio...');
+  }, [transferInfo]);
 
   // ESCÁNER DE CÓDIGO DE BARRAS PARA PASTELERÍA (PED-...)
   const isScannerEnabled =
@@ -503,6 +546,8 @@ export default function PasteleriaDashboard() {
                 {pedidosFiltrados.map((pedido) => {
                   const finanzas = calcularFinanzas(pedido);
                   const isVitrina = pedido.tipoPedido === 'VITRINA';
+                  const isActivo = pedido.estado !== 'entregado' && pedido.estado !== 'cancelado';
+                  const canWhatsapp = isActivo && hasValidWhatsappPhone(pedido);
                   const fechaRaw = new Date(pedido.fechaEntrega);
                   const fecha = fechaRaw.toLocaleDateString('es-MX', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute:'2-digit' });
                   
@@ -583,7 +628,7 @@ export default function PasteleriaDashboard() {
                           />
                         </div>
 
-                        <div className="flex justify-between items-center">
+                        <div className="flex justify-between items-center gap-2">
                           {finanzas.estaLiquidado ? (
                             <div className="text-xs font-bold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 lya:text-lya-secondary">
                               <CheckCircle2 size={14} /> Liquidado
@@ -594,7 +639,25 @@ export default function PasteleriaDashboard() {
                             </div>
                           )}
                           
-                          <div className="flex gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {canWhatsapp && (
+                              <motion.button
+                                whileTap={{ scale: 0.95 }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleQuickWhatsappReminder(pedido, finanzas);
+                                }}
+                                title={
+                                  finanzas.deuda > 0
+                                    ? 'Recordar entrega y saldo por WhatsApp'
+                                    : 'Enviar recordatorio de entrega por WhatsApp'
+                                }
+                                className="p-2 text-[#25D366] hover:bg-[#25D366]/15 dark:hover:bg-[#25D366]/20 rounded-lg transition-colors"
+                              >
+                                <MessageCircle size={18} />
+                              </motion.button>
+                            )}
+
                             <motion.button whileTap={{ scale: 0.95 }} onClick={(e) => { e.stopPropagation(); abrirTicket(pedido); }} title="Ver Ticket" className="p-2 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 lya:text-lya-secondary lya:hover:bg-lya-secondary/10 rounded-lg transition-colors">
                               <FileText size={18} />
                             </motion.button>
