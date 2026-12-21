@@ -1045,8 +1045,6 @@ export const sharePedidoTicket = async (req, res) => {
       return res.status(404).send('<h1>Pedido no encontrado o expirado</h1>');
     }
 
-    const { bankAccounts, whatsappNumber } = await resolveBankTransferConfig();
-
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
@@ -1062,6 +1060,14 @@ export const sharePedidoTicket = async (req, res) => {
     const porcionesHtml = Array.isArray(pedido.porciones) ? pedido.porciones.join(' / ') : (pedido.porciones || '');
     const saboresHtml = Array.isArray(pedido.saborPan) ? pedido.saborPan.join(' / ') : (pedido.saborPan || '');
     const barcodeValue = String(pedido.id || '').trim().toUpperCase();
+
+    const transferQuery = [
+      'origen=pasteleria',
+      `folio=${encodeURIComponent(barcodeValue)}`,
+      ...(pedido.cliente ? [`cliente=${encodeURIComponent(String(pedido.cliente).trim())}`] : []),
+      ...(deuda > 0 ? [`monto=${encodeURIComponent(deuda.toFixed(2))}`] : []),
+    ].join('&');
+    const transferPortalUrl = `https://menu-lya.vercel.app/transferencias?${transferQuery}`;
 
     const htmlResponse = `
     <!DOCTYPE html>
@@ -1186,26 +1192,18 @@ export const sharePedidoTicket = async (req, res) => {
               </div>
             </div>
 
-            ${deuda > 0 && bankAccounts.length > 0 ? `
-              <div class="bg-slate-100 border border-slate-200 p-4 rounded-2xl my-6">
-                 <p class="text-[10px] font-black text-slate-600 uppercase text-center mb-3 tracking-widest">Datos para Depósito / Transferencia</p>
-                 <div class="space-y-3">
-                   ${bankAccounts.map(acc => `
-                     <div class="text-[11px] bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-                        <p class="font-black uppercase text-slate-900 mb-1">${acc.bank_name || ''}</p>
-                        ${acc.account_holder ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">Titular:</span><span class="font-bold text-slate-800 text-right break-words">${acc.account_holder}</span></div>` : ''}
-                        ${acc.account_number ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">Cuenta:</span><span class="font-mono font-bold text-slate-800 text-right break-words">${acc.account_number}</span></div>` : ''}
-                        ${acc.clabe ? `<div class="flex justify-between items-start gap-4 text-slate-600"><span class="font-medium shrink-0">CLABE:</span><span class="font-mono font-bold text-slate-800 text-right break-words">${acc.clabe}</span></div>` : ''}
-                     </div>
-                   `).join('')}
-                 </div>
-                 ${whatsappNumber ? `
-                   <div class="mt-3 bg-white p-2.5 rounded-xl border border-slate-200 text-center">
-                     <p class="text-[10px] font-bold text-slate-500">Mandar comprobante (WhatsApp) al:</p>
-                     <p class="text-xs font-black text-slate-900 mt-0.5">${whatsappNumber}</p>
-                   </div>
-                 ` : ''}
-                 <p class="text-[10px] text-center mt-3 text-slate-600 font-bold italic">Importante: En concepto colocar folio <span class="bg-slate-200 text-slate-900 px-1 rounded">${barcodeValue}</span></p>
+            ${deuda > 0 ? `
+              <div class="bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl my-6 text-center">
+                <p class="text-[10px] font-black text-emerald-700 uppercase tracking-widest mb-1.5">Pago por Transferencia</p>
+                <p class="text-[11px] text-slate-600 font-medium leading-relaxed mb-3">
+                  Consulta nuestras cuentas, copia la CLABE en 1 toque y envíanos tu comprobante.
+                </p>
+                <a href="${transferPortalUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-2 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 px-4 rounded-xl text-xs uppercase tracking-wider shadow-md active:scale-95 transition-all no-underline">
+                  💳 Ver Cuentas para Transferir
+                </a>
+                <p class="text-[10px] text-slate-600 font-bold italic mt-3">
+                  Concepto: coloca tu folio <span class="bg-white border border-emerald-200 text-slate-900 px-1.5 py-0.5 rounded font-mono not-italic">${barcodeValue}</span>
+                </p>
               </div>
             ` : ''}
 

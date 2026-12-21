@@ -2,6 +2,7 @@
 
 const MEXICO_TZ = 'America/Mexico_City';
 const TICKET_BASE_URL = 'https://pascaf-lya.vercel.app/api/pasteleria/ticket';
+const TRANSFER_BASE_URL = 'https://menu-lya.vercel.app/transferencias';
 const ADDRESS_BLOCK =
   '📍 *UBICACIÓN:* Segunda Calle Ote. Nte., Nuevo Mexico, 30540 Pijijiapan, Chis.\n' +
   '🗺️ *VER MAPA:* https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a';
@@ -16,6 +17,22 @@ export const extractValidMexicoPhone = (rawPhone) => {
 
 export const hasValidWhatsappPhone = (pedido) =>
   Boolean(extractValidMexicoPhone(pedido?.telefono));
+
+/**
+ * Genera el enlace directo al Portal de Transferencias precargado con el pedido de Pastelería.
+ */
+export const buildPasteleriaTransferUrl = (pedido, deuda = 0) => {
+  const queryParts = ['origen=pasteleria'];
+  const cleanId = String(pedido?.id || '').trim().toUpperCase();
+  const cleanClient = String(pedido?.cliente || '').trim();
+  const deudaNum = Math.max(0, Number(deuda) || 0);
+
+  if (cleanId) queryParts.push(`folio=${encodeURIComponent(cleanId)}`);
+  if (cleanClient) queryParts.push(`cliente=${encodeURIComponent(cleanClient)}`);
+  if (deudaNum > 0) queryParts.push(`monto=${encodeURIComponent(deudaNum.toFixed(2))}`);
+
+  return `${TRANSFER_BASE_URL}?${queryParts.join('&')}`;
+};
 
 const formatCategoriaText = (categoria) => {
   if (Array.isArray(categoria)) {
@@ -72,23 +89,6 @@ const getRelativeDeliveryText = (fechaEntrega) => {
   return `el ${fechaLarga} a las ${horaStr}`;
 };
 
-const buildBankAccountsBlock = (pedidoId, deuda, transferInfo) => {
-  if (!(deuda > 0) || !transferInfo?.bank_accounts?.length) return '';
-
-  let texto = '\n\n*💳 Cuentas para depósito/transferencia:*\n';
-  transferInfo.bank_accounts.forEach((acc) => {
-    texto += `\n🏦 *${acc.bank_name}*\n`;
-    if (acc.account_holder) texto += `Titular: ${acc.account_holder}\n`;
-    if (acc.account_number) texto += `Cuenta: ${acc.account_number}\n`;
-    if (acc.clabe) texto += `CLABE: ${acc.clabe}\n`;
-  });
-  if (transferInfo.whatsapp_number) {
-    texto += `\n📲 *Mandar comprobante al:* ${transferInfo.whatsapp_number}\n`;
-  }
-  texto += `\n💡 _Importante: En el *concepto* de tu pago, por favor escribe tu folio: *${pedidoId}*_`;
-  return texto;
-};
-
 /**
  * Decide qué plantilla corresponde enviar según el estado del pedido:
  * - 'initial': 1er mensaje del pedido (creación / comprobante completo)
@@ -118,7 +118,6 @@ export const resolvePasteleriaWhatsappMode = (pedido, intent = 'auto') => {
 export const buildPasteleriaWhatsappMessage = ({
   pedido,
   finanzas,
-  transferInfo = null,
   intent = 'auto',
 }) => {
   const resolvedMode = resolvePasteleriaWhatsappMode(pedido, intent);
@@ -126,6 +125,7 @@ export const buildPasteleriaWhatsappMessage = ({
   const costoTotal = parseFloat(pedido.costoTotal) || 0;
   const totalPagado = Math.max(0, Number(finanzas?.totalPagado) || 0);
   const deuda = Math.max(0, Number(finanzas?.deuda) || 0);
+  const transferLink = deuda > 0 ? buildPasteleriaTransferUrl(pedido, deuda) : '';
   const categoria = formatCategoriaText(pedido.categoria);
   const nombreCliente =
     pedido.cliente && pedido.cliente.trim() !== ''
@@ -137,16 +137,26 @@ export const buildPasteleriaWhatsappMessage = ({
     ? `envío a domicilio${pedido.direccion ? ` (${pedido.direccion})` : ''}`
     : 'recoger en sucursal';
 
+  const transferBlock =
+    deuda > 0
+      ? `\n\n💳 *Cuentas para transferir (copiar CLABE):*\n${transferLink}`
+      : '';
+
   // 1. PRIMER MENSAJE DEL PEDIDO (Creación / Comprobante completo)
   if (resolvedMode === 'initial') {
-    const cuentasTexto = buildBankAccountsBlock(pedido.id, deuda, transferInfo);
+    const conceptoTip =
+      deuda > 0
+        ? `\n💡 _En el concepto de tu transferencia escribe tu folio: *${pedido.id}*_`
+        : '';
+
     return (
       `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n` +
       `¡Hola, *${nombreCliente}*! Agradecemos mucho tu preferencia. Aquí tienes el comprobante digital de tu pedido (*${categoria}* · *${pedido.id}*) programado para *${fechaTexto}*:\n\n` +
       `🔗 ${shareLink}\n\n` +
       `*Total de la cuenta:* $${costoTotal.toFixed(2)}\n` +
       `*Abonado:* $${totalPagado.toFixed(2)}\n` +
-      `*Resta por pagar:* $${deuda.toFixed(2)}${cuentasTexto}\n\n` +
+      `*Resta por pagar:* $${deuda.toFixed(2)}` +
+      `${transferBlock}${conceptoTip}\n\n` +
       `${ADDRESS_BLOCK}\n\n` +
       `¡Gracias por celebrar con nosotros! ✨`
     );
@@ -155,7 +165,7 @@ export const buildPasteleriaWhatsappMessage = ({
   // 2. AVISO: TU PEDIDO YA ESTÁ LISTO (corto y directo)
   if (resolvedMode === 'ready') {
     const entregaTexto = esDomicilio
-      ? `Ya está listo para salir a entrega${pedido.direccion ? ` a *${pedido.direccion}*` : ''}. ¿Nos confirmas si hay alguien disponible para recibirlo? 🚗`
+      ? `Ya está listo para salir a entrega${pedido.direccion ? ` a *${pedido.direccion}*` : ''}. ¿Nos confirmas si ya hay alguien disponible para recibirlo? 🚗`
       : `Ya puedes pasar a recogerlo en nuestra sucursal. 🎂`;
 
     const saldoTexto =
@@ -167,7 +177,8 @@ export const buildPasteleriaWhatsappMessage = ({
       `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ✨\n\n` +
       `¡Hola, *${nombreCliente}*! Te avisamos que tu pedido (*${categoria}* · *${pedido.id}*) ya está *LISTO*.\n\n` +
       `${entregaTexto}${saldoTexto}\n\n` +
-      `🔗 Comprobante y código de recepción:\n${shareLink}`
+      `🔗 *Comprobante y código de recepción:*\n${shareLink}` +
+      `${transferBlock}`
     );
   }
 
@@ -190,7 +201,8 @@ export const buildPasteleriaWhatsappMessage = ({
       `🔗 ${shareLink}\n\n` +
       `*Total:* $${costoTotal.toFixed(2)}\n` +
       `*Abonado:* $${totalPagado.toFixed(2)}\n` +
-      `*Resta por pagar:* $${deuda.toFixed(2)}\n\n` +
+      `*Resta por pagar:* $${deuda.toFixed(2)}` +
+      `${transferBlock}\n\n` +
       `¡Gracias por tu preferencia! ✨`
     );
   }
@@ -205,7 +217,8 @@ export const buildPasteleriaWhatsappMessage = ({
     `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* 🎂\n\n` +
     `¡Hola, *${nombreCliente}*! Te recordamos tu pedido (*${categoria}* · *${pedido.id}*) programado para *${fechaTexto}* (${modalidadTexto}).\n\n` +
     `${saldoTexto}\n\n` +
-    `🔗 Comprobante${deuda > 0 ? ', datos bancarios' : ''} y código de recepción:\n${shareLink}\n\n` +
+    `🔗 *Comprobante y código de recepción:*\n${shareLink}` +
+    `${transferBlock}\n\n` +
     `¡Quedamos a tus órdenes! ✨`
   );
 };

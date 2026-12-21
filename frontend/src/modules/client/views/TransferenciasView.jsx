@@ -1,8 +1,8 @@
 // src/modules/client/views/TransferenciasView.jsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  Landmark, Copy, Check, MessageCircle, AlertCircle, Settings 
+  Landmark, Copy, Check, MessageCircle, AlertCircle, Settings, Cake 
 } from 'lucide-react';
 import { socket } from '../../../api/socket.js';
 import client from '../../../api/client';
@@ -22,6 +22,25 @@ export const TransferenciasView = () => {
   const [error, setError] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
+  // 🔥 CONTEXTO INTELIGENTE POR URL (Pastelería vs. QR Público Cafetería)
+  const pasteleriaCtx = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const origen = (params.get('origen') || '').trim().toLowerCase();
+    const folio = (params.get('folio') || '').trim().toUpperCase();
+    const cliente = (params.get('cliente') || '').trim();
+    const rawMonto = parseFloat(params.get('monto'));
+    const montoNum = Number.isFinite(rawMonto) && rawMonto > 0 ? rawMonto : 0;
+
+    const isPasteleria = origen === 'pasteleria' || folio.startsWith('PED-');
+
+    return {
+      isPasteleria,
+      folio,
+      cliente,
+      montoNum,
+    };
+  }, []);
+
   // 🔥 ESTADOS DE CONFIGURACIÓN UNIFICADOS
   const [showSettings, setShowSettings] = useState(false);
   const [themeIndex, setThemeIndex] = useState(getInitialTheme);
@@ -32,8 +51,11 @@ export const TransferenciasView = () => {
 
   // Título de la pestaña
   useEffect(() => {
-    document.title = '𝓛𝔂𝓪 | Transferencias';
-  }, []);
+    document.title =
+      pasteleriaCtx.isPasteleria && pasteleriaCtx.folio
+        ? `𝓛𝔂𝓪 | Transferencia ${pasteleriaCtx.folio}`
+        : '𝓛𝔂𝓪 | Transferencias';
+  }, [pasteleriaCtx.isPasteleria, pasteleriaCtx.folio]);
 
   // 🔥 EXTRACTOR INTELIGENTE UNIFICADO + TIEMPO REAL
   const fetchSettings = useCallback(async (isInitial = false) => {
@@ -145,19 +167,37 @@ export const TransferenciasView = () => {
     }
   };
 
-  // 🚀 MENSAJE DE WHATSAPP SIMPLIFICADO PARA QR PÚBLICO
+  // 🚀 MENSAJE DE WHATSAPP INTELIGENTE (Homologado: Pastelería vs. Cafetería)
   const handleWhatsApp = () => {
     if (!whatsappNumber) return;
 
-    const text = encodeURIComponent(
-      `¡Hola! Envío mi comprobante de pago por transferencia.\n\n` +
-      `💳 *Cliente:* [Escribe tu nombre]\n` +
-      `🧾 *Mesa / Orden:* [Ej. Mesa 4 o Para llevar]\n` +
-      `💵 *Total Pagado:* $[Escribe el monto]\n\n` +
-      `Adjunto el comprobante:`
-    );
+    let rawMessage = '';
 
-    const waUrl = `https://api.whatsapp.com/send?phone=${whatsappNumber}&text=${text}`;
+    if (pasteleriaCtx.isPasteleria) {
+      const lines = [
+        '¡Hola! Envío mi comprobante de transferencia para mi pedido de *Pastelería 𝓛𝔂𝓪* 🎂',
+        '',
+        ...(pasteleriaCtx.folio ? [`🧾 *Folio:* ${pasteleriaCtx.folio}`] : []),
+        `👤 *Cliente:* ${pasteleriaCtx.cliente || '[Escribe tu nombre]'}`,
+        `💵 *Monto transferido:* ${
+          pasteleriaCtx.montoNum > 0
+            ? `$${pasteleriaCtx.montoNum.toFixed(2)}`
+            : '$[Escribe el monto]'
+        }`,
+        '',
+        'Adjunto el comprobante:',
+      ];
+      rawMessage = lines.join('\n');
+    } else {
+      rawMessage =
+        `¡Hola! Envío mi comprobante de transferencia para mi consumo en *Cafetería 𝓛𝔂𝓪* ☕\n\n` +
+        `👤 *Cliente:* [Escribe tu nombre]\n` +
+        `🧾 *Mesa / Orden:* [Ej. Mesa 4 o Para llevar]\n` +
+        `💵 *Monto transferido:* $[Escribe el monto]\n\n` +
+        `Adjunto el comprobante:`;
+    }
+
+    const waUrl = `https://api.whatsapp.com/send?phone=${whatsappNumber}&text=${encodeURIComponent(rawMessage)}`;
     window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
@@ -202,16 +242,72 @@ export const TransferenciasView = () => {
           initial={{ opacity: 0, y: 10 }} 
           animate={{ opacity: 1, y: 0 }} 
           transition={{ duration: 0.4, ease: "easeOut" }} 
-          className="text-center mb-10 w-full max-w-md mt-6 shrink-0"
+          className="text-center mb-8 w-full max-w-md mt-6 shrink-0"
         >
           <div className="mx-auto w-16 h-16 bg-emerald-500/10 dark:bg-emerald-500/20 lya:bg-lya-primary/10 rounded-[1.5rem] flex items-center justify-center mb-4 text-emerald-500 lya:text-lya-primary shadow-inner">
-            <Landmark size={32} />
+            {pasteleriaCtx.isPasteleria ? <Cake size={32} /> : <Landmark size={32} />}
           </div>
           <h1 className="text-4xl font-black text-gray-900 dark:text-white lya:text-lya-text tracking-tighter" style={{ fontFamily: 'Times New Roman, serif', fontStyle: 'italic' }}>
-            𝓛𝔂𝐚
+            𝓛𝔂𝓪
           </h1>
-          <p className="text-xs font-black uppercase tracking-widest text-gray-400 lya:text-lya-text/50 mt-2 text-center">Datos para Transferencia</p>
+          <p className="text-xs font-black uppercase tracking-widest text-gray-400 lya:text-lya-text/50 mt-2 text-center">
+            {pasteleriaCtx.isPasteleria
+              ? 'Transferencia · Pedido de Pastelería'
+              : 'Datos para Transferencia'}
+          </p>
         </motion.div>
+
+        {/* TARJETA DE REFERENCIA PARA PEDIDOS DE PASTELERÍA */}
+        {pasteleriaCtx.isPasteleria && (pasteleriaCtx.folio || pasteleriaCtx.cliente || pasteleriaCtx.montoNum > 0) && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+            className="w-full max-w-md mb-6 shrink-0 bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2rem] p-5 shadow-md border-2 border-emerald-500/25 dark:border-emerald-500/20 lya:border-lya-primary/30 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400 lya:text-lya-primary">
+                Resumen de tu Pedido
+              </span>
+              {pasteleriaCtx.montoNum > 0 && (
+                <span className="text-base font-black text-gray-900 dark:text-white lya:text-lya-text tabular-nums">
+                  Resta: ${pasteleriaCtx.montoNum.toFixed(2)}
+                </span>
+              )}
+            </div>
+
+            {pasteleriaCtx.cliente && (
+              <p className="text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text truncate">
+                Cliente: <span className="font-black">{pasteleriaCtx.cliente}</span>
+              </p>
+            )}
+
+            {pasteleriaCtx.folio && (
+              <div className="bg-emerald-50/70 dark:bg-emerald-950/30 lya:bg-lya-bg p-3 rounded-2xl border border-emerald-200/70 dark:border-emerald-800/40 lya:border-lya-border/40 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-black uppercase text-emerald-700/80 dark:text-emerald-400/80 lya:text-lya-text/60">
+                    Concepto de pago (Folio)
+                  </span>
+                  <span className="font-mono font-black text-sm text-gray-900 dark:text-white lya:text-lya-text tracking-wider block truncate">
+                    {pasteleriaCtx.folio}
+                  </span>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => handleCopy(pasteleriaCtx.folio, 'folio-concepto')}
+                  className={`shrink-0 p-2.5 rounded-xl transition-colors outline-none ${
+                    copiedId === 'folio-concepto'
+                      ? 'bg-emerald-500 lya:bg-lya-primary text-white shadow-md'
+                      : 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-emerald-600 dark:text-emerald-400 lya:text-lya-primary border border-emerald-200 dark:border-emerald-800/60 shadow-sm'
+                  }`}
+                  title="Copiar folio para concepto"
+                >
+                  {copiedId === 'folio-concepto' ? <Check size={16} /> : <Copy size={16} />}
+                </motion.button>
+              </div>
+            )}
+          </motion.div>
+        )}
 
         {/* LISTA DE CUENTAS DIRECTAS (Sin Acordeón) */}
         <div className="w-full max-w-md space-y-6 shrink-0">
@@ -296,7 +392,14 @@ export const TransferenciasView = () => {
             </div>
             <h4 className="font-black text-emerald-800 dark:text-emerald-300 lya:text-lya-text text-sm uppercase tracking-wider mb-2 text-center">Envía tu comprobante</h4>
             <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400/80 lya:text-lya-text/70 mb-4 leading-relaxed text-center">
-              Por favor, no olvides escribir tu número de mesa o nombre en el concepto de tu transferencia y enviarnos tu comprobante.
+              {pasteleriaCtx.isPasteleria ? (
+                <>
+                  Por favor, coloca tu folio{' '}
+                  <b className="font-mono">{pasteleriaCtx.folio || 'de pedido'}</b> en el concepto de tu transferencia y envíanos tu comprobante para aplicarlo a tu cuenta.
+                </>
+              ) : (
+                'Por favor, no olvides escribir tu número de mesa o nombre en el concepto de tu transferencia y enviarnos tu comprobante.'
+              )}
             </p>
             <motion.button 
               whileTap={{ scale: 0.95 }}
@@ -310,7 +413,7 @@ export const TransferenciasView = () => {
         )}
 
         <div className="mt-10 mb-6 opacity-30 pointer-events-none shrink-0 text-center">
-           <h1 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text" style={{ fontFamily: 'Times New Roman, serif', fontStyle: 'italic' }}>𝓛𝔂𝐚</h1>
+           <h1 className="text-xl font-black text-gray-900 dark:text-white lya:text-lya-text" style={{ fontFamily: 'Times New Roman, serif', fontStyle: 'italic' }}>𝓛𝔂𝓪</h1>
         </div>
       </div>
 
