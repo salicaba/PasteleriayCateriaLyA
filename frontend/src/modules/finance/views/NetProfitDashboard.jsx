@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useFinanceController } from '../controllers/useFinanceController';
 import { TrendingUp, TrendingDown, DollarSign, Wallet, AlertCircle, Calendar, ChevronDown, Loader2 } from 'lucide-react';
 import { socket } from '../../../api/socket';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -198,8 +199,6 @@ export const NetProfitDashboard = () => {
     show: { opacity: 1, y: 0, transition: { duration: 0.2, ease: "easeOut" } } // 🔥 FIX: Transición suave para las tarjetas en cascada
   };
 
-  const isDarkMode = document.documentElement.classList.contains('dark');
-
   const isPageLoading = isSummaryLoading || !summary;
 
   if (isPageLoading) {
@@ -265,53 +264,38 @@ export const NetProfitDashboard = () => {
                   initial={{ opacity: 0, width: 0 }}
                   animate={{ opacity: 1, width: 'auto' }}
                   exit={{ opacity: 0, width: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }} // 🔥 FIX: Transición suave añadida
-                  className="flex items-center overflow-hidden whitespace-nowrap mt-2 sm:mt-0 pb-2 sm:pb-0 px-2 sm:px-0"
+                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  className="flex flex-col sm:flex-row items-center overflow-hidden mt-2 sm:mt-0 pb-2 sm:pb-0 px-2 sm:px-0 gap-2 sm:gap-0"
                 >
                   <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 mx-2 hidden sm:block"></div>
-                  
-                  {/* 🔥 FIX: Clickeable y Límite anti-futuro */}
-                  <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative cursor-pointer"
-                       onClick={() => document.getElementById('profit-start').showPicker()} >
-                    <input 
-                      id="profit-start"
-                      type="date" 
-                      max={maxDateLimit}
-                      value={startDate} 
-                      onChange={(e) => handleCustomDateChange(e.target.value, 'start')}
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ colorScheme: isDarkMode ? 'dark' : 'light' }}
-                      className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px] transition-colors
-                        [&::-webkit-calendar-picker-indicator]:opacity-0 
-                        [&::-webkit-calendar-picker-indicator]:absolute 
-                        [&::-webkit-calendar-picker-indicator]:inset-0 
-                        [&::-webkit-calendar-picker-indicator]:w-full 
-                        [&::-webkit-calendar-picker-indicator]:h-full 
-                        [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                    />
-                  </div>
 
-                  <span className="text-gray-300 dark:text-gray-600 mx-1">-</span>
+                  {/* 🔥 Fecha de Inicio */}
+                  <CustomDatePicker
+                    value={startDate}
+                    max={maxDateLimit}
+                    rangeStart={startDate}
+                    rangeEnd={endDate}
+                    onChange={(val) => handleCustomDateChange(val, 'start')}
+                    showIcon={false}
+                    align="left"
+                    className="w-full sm:w-[116px]"
+                    buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                  />
 
-                  <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative cursor-pointer"
-                       onClick={() => document.getElementById('profit-end').showPicker()} >
-                    <input 
-                      id="profit-end"
-                      type="date" 
-                      max={maxDateLimit}
-                      value={endDate} 
-                      onChange={(e) => handleCustomDateChange(e.target.value, 'end')}
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ colorScheme: isDarkMode ? 'dark' : 'light' }}
-                      className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px] transition-colors
-                        [&::-webkit-calendar-picker-indicator]:opacity-0 
-                        [&::-webkit-calendar-picker-indicator]:absolute 
-                        [&::-webkit-calendar-picker-indicator]:inset-0 
-                        [&::-webkit-calendar-picker-indicator]:w-full 
-                        [&::-webkit-calendar-picker-indicator]:h-full 
-                        [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                    />
-                  </div>
+                  <span className="text-gray-300 dark:text-gray-600 mx-2 hidden sm:block">-</span>
+
+                  {/* 🔥 Fecha Final */}
+                  <CustomDatePicker
+                    value={endDate}
+                    max={maxDateLimit}
+                    rangeStart={startDate}
+                    rangeEnd={endDate}
+                    onChange={(val) => handleCustomDateChange(val, 'end')}
+                    showIcon={false}
+                    align="right"
+                    className="w-full sm:w-[116px]"
+                    buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                  />
                 </motion.div>
               )}
             </AnimatePresence>

@@ -1,9 +1,11 @@
 // frontend/src/modules/pasteleria/views/NuevoPedidoModal.jsx
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, DollarSign, Calendar, Truck, Store, Camera, Layers, Hash, Clock, Smartphone, Banknote, Tag, Loader2, Calculator, MessageCircle } from 'lucide-react'; 
+import { X, DollarSign, Truck, Store, Camera, Layers, Hash, Smartphone, Banknote, Tag, Loader2, Calculator, MessageCircle } from 'lucide-react'; 
 import client from '../../../api/client';
 import { usePasteleriaConfig } from '../controllers/usePasteleriaConfig';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
+import { CustomTimePicker } from '../../../components/CustomTimePicker';
 import imageCompression from 'browser-image-compression';
 import toast from 'react-hot-toast';
 
@@ -181,16 +183,14 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
     parsedDeliveryDate.getTime() <= nowTimestamp;
   const isTimeInvalid = !timePart || (datePart === minDateString && isFechaInvalida);
 
-  const handleDateChange = (e) => {
-    const nextDate = e.target.value;
+  const handleDateChange = (nextDate) => {
     setFormData((prev) => ({
       ...prev,
       fechaEntrega: nextDate ? `${nextDate}T${timePart || '12:00'}` : ''
     }));
   };
 
-  const handleTimeChange = (e) => {
-    const nextTime = e.target.value;
+  const handleTimeChange = (nextTime) => {
     setFormData((prev) => ({
       ...prev,
       fechaEntrega: datePart && nextTime ? `${datePart}T${nextTime}` : (datePart ? `${datePart}T` : '')
@@ -430,57 +430,39 @@ export default function NuevoPedidoModal({ isOpen, onClose, onSave, fechaPredefi
                     <div className="flex gap-4">
                       <div className="relative flex-1">
                         <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Fecha de Entrega</label>
-                        {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Fecha */}
-                        <div 
-                          className="relative cursor-pointer"
-                          onClick={() => document.getElementById('nuevo-pedido-date')?.showPicker?.()}
-                        >
-                          <Calendar className={`absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-20 ${isDateInvalid ? 'text-red-500' : 'text-emerald-500 lya:text-lya-primary'}`} size={20} />
-                          <input 
-                            id="nuevo-pedido-date"
-                            type="date" 
-                            required 
-                            min={minDateString} 
-                            value={datePart} 
-                            onChange={handleDateChange} 
-                            onClick={(e) => e.stopPropagation()}
-                            disabled={isSubmitting || isCompressing} 
-                            className={`w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 disabled:opacity-50 cursor-pointer font-medium transition-all relative z-10 ${isDateInvalid ? 'border-red-500 ring-2 ring-red-500/30' : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/40 focus:ring-emerald-500/50'}
-                              [&::-webkit-calendar-picker-indicator]:opacity-0 
-                              [&::-webkit-calendar-picker-indicator]:absolute 
-                              [&::-webkit-calendar-picker-indicator]:inset-0 
-                              [&::-webkit-calendar-picker-indicator]:w-full 
-                              [&::-webkit-calendar-picker-indicator]:h-full 
-                              [&::-webkit-calendar-picker-indicator]:cursor-pointer`} 
-                          />
-                        </div>
+                        <CustomDatePicker
+                          value={datePart}
+                          min={minDateString}
+                          onChange={handleDateChange}
+                          disabled={isSubmitting || isCompressing}
+                          align="left"
+                          showTodayButton={true}
+                          allowClear={false}
+                          className="w-full"
+                          buttonClassName={`!py-3 !px-4 !text-sm !bg-gray-50 dark:!bg-black/50 lya:!bg-lya-surface ${
+                            isDateInvalid
+                              ? '!border-red-500 ring-2 ring-red-500/30'
+                              : '!border-gray-200 dark:!border-gray-800 lya:!border-lya-border/40'
+                          }`}
+                        />
                       </div>
                       <div className="relative flex-1">
                         <label className="text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 tracking-widest mb-1.5 block">Hora de Entrega</label>
-                        {/* 🔥 FIX: Contenedor y CSS para bloqueo táctil en Hora */}
-                        <div 
-                          className="relative cursor-pointer"
-                          onClick={() => document.getElementById('nuevo-pedido-time')?.showPicker?.()}
-                        >
-                          <Clock className={`absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-20 ${isTimeInvalid ? 'text-red-500' : 'text-emerald-500 lya:text-lya-primary'}`} size={20} />
-                          <input 
-                            id="nuevo-pedido-time"
-                            type="time" 
-                            required 
-                            min={datePart === minDateString ? minTimeForToday : undefined}
-                            value={timePart} 
-                            onChange={handleTimeChange} 
-                            onClick={(e) => e.stopPropagation()}
-                            disabled={isSubmitting || isCompressing} 
-                            className={`w-full bg-gray-50 dark:bg-black/50 lya:bg-lya-surface border rounded-xl pl-12 pr-4 py-3 text-gray-800 dark:text-white lya:text-lya-text outline-none focus:ring-2 disabled:opacity-50 cursor-pointer font-medium transition-all relative z-10 ${isTimeInvalid ? 'border-red-500 ring-2 ring-red-500/30' : 'border-gray-200 dark:border-gray-800 lya:border-lya-border/40 focus:ring-emerald-500/50'}
-                              [&::-webkit-calendar-picker-indicator]:opacity-0 
-                              [&::-webkit-calendar-picker-indicator]:absolute 
-                              [&::-webkit-calendar-picker-indicator]:inset-0 
-                              [&::-webkit-calendar-picker-indicator]:w-full 
-                              [&::-webkit-calendar-picker-indicator]:h-full 
-                              [&::-webkit-calendar-picker-indicator]:cursor-pointer`} 
-                          />
-                        </div>
+                        <CustomTimePicker
+                          value={timePart}
+                          min={datePart === minDateString ? minTimeForToday : ''}
+                          onChange={handleTimeChange}
+                          disabled={isSubmitting || isCompressing}
+                          align="right"
+                          allowClear={false}
+                          className="w-full"
+                          iconClassName={isTimeInvalid ? 'text-red-500' : ''}
+                          buttonClassName={`!py-3 !px-4 !text-sm !bg-gray-50 dark:!bg-black/50 lya:!bg-lya-surface ${
+                            isTimeInvalid
+                              ? '!border-red-500 ring-2 ring-red-500/30'
+                              : '!border-gray-200 dark:!border-gray-800 lya:!border-lya-border/40'
+                          }`}
+                        />
                       </div>
                     </div>
 

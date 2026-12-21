@@ -7,7 +7,6 @@ import {
   XCircle,
   Coffee,
   Cake,
-  Calendar as CalendarIcon,
   UserCheck,
   RotateCcw,
   Filter,
@@ -25,6 +24,7 @@ import {
   ScanBarcode
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 
 const parseCleanAccount = (str) => {
   if (!str) return 'General';
@@ -710,25 +710,16 @@ export const CashRegisterPage = ({ user }) => {
             Hoy
           </motion.button>
 
-          <div className="flex w-full sm:w-auto items-center bg-gray-50 dark:bg-gray-800 p-2.5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-inner lya:bg-lya-bg lya:border-lya-border/40 focus-within:ring-2 focus-within:ring-orange-500 lya:focus-within:ring-lya-primary transition-all relative">
-            <CalendarIcon size={20} className="text-gray-400 lya:text-lya-text/50 mx-2 shrink-0 pointer-events-none" />
-            <input
-              id="cash-date-picker"
-              type="date"
-              value={selectedDate}
-              max={maxDateLimit}
-              onChange={(e) => handleDateChange(e.target.value)}
-              onClick={(e) => e.stopPropagation()}
-              className="bg-transparent border-none text-gray-700 dark:text-white lya:text-lya-text font-bold outline-none cursor-pointer w-full
-                [&::-webkit-calendar-picker-indicator]:opacity-0
-                [&::-webkit-calendar-picker-indicator]:absolute
-                [&::-webkit-calendar-picker-indicator]:inset-0
-                [&::-webkit-calendar-picker-indicator]:w-full
-                [&::-webkit-calendar-picker-indicator]:h-full
-                [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-              style={{ colorScheme: 'dark' }}
-            />
-          </div>
+          <CustomDatePicker
+            value={selectedDate}
+            max={maxDateLimit}
+            onChange={(val) => handleDateChange(val)}
+            align="right"
+            showTodayButton={true}
+            allowClear={false}
+            className="w-full sm:w-48"
+            buttonClassName="!py-3.5 !px-4 !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/40 shadow-inner"
+          />
         </div>
       </header>
 

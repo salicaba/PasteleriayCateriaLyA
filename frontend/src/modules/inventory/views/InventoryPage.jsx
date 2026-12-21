@@ -5,6 +5,7 @@ import { PackagePlus, Search, AlertCircle, Boxes, Loader2, CheckCircle2, Trendin
 import { useInventoryController } from '../controllers/useInventoryController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { socket } from '../../../api/socket';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 import NewItemModal from './NewItemModal';
 import ItemDetailsModal from './ItemDetailsModal';
 
@@ -532,44 +533,29 @@ export default function InventoryPage() {
 
                     {timeFilter === 'custom' && (
                       <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="flex flex-wrap items-center gap-2 shrink-0">
-                        {/* 🔥 FIX: Clickeable, límite y zona horaria en kardex */}
-                        <div className="flex items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 rounded-xl px-2 py-1.5 relative cursor-pointer"
-                             onClick={() => document.getElementById('kardex-start').showPicker()} >
-                          <input 
-                            id="kardex-start"
-                            type="date" 
-                            max={maxDateLimit}
-                            value={customDates.start} 
-                            onChange={e => setCustomDates({...customDates, start: e.target.value})} 
-                            onClick={(e) => e.stopPropagation()}
-                            className="bg-transparent text-sm font-medium text-gray-800 dark:text-white lya:text-lya-text outline-none cursor-pointer w-[120px] transition-colors
-                               [&::-webkit-calendar-picker-indicator]:opacity-0 
-                               [&::-webkit-calendar-picker-indicator]:absolute 
-                               [&::-webkit-calendar-picker-indicator]:inset-0 
-                               [&::-webkit-calendar-picker-indicator]:w-full 
-                               [&::-webkit-calendar-picker-indicator]:h-full 
-                               [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10" 
-                          />
-                        </div>
+                        <CustomDatePicker
+                          value={customDates.start}
+                          max={maxDateLimit}
+                          rangeStart={customDates.start}
+                          rangeEnd={customDates.end}
+                          onChange={(val) => setCustomDates((prev) => ({ ...prev, start: val }))}
+                          showIcon={false}
+                          align="left"
+                          className="w-[126px]"
+                          buttonClassName="!py-2.5 !px-3 !text-sm !justify-center !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/50"
+                        />
                         <span className="text-gray-400 font-bold">-</span>
-                        <div className="flex items-center bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 rounded-xl px-2 py-1.5 relative cursor-pointer"
-                             onClick={() => document.getElementById('kardex-end').showPicker()} >
-                          <input 
-                            id="kardex-end"
-                            type="date" 
-                            max={maxDateLimit}
-                            value={customDates.end} 
-                            onChange={e => setCustomDates({...customDates, end: e.target.value})} 
-                            onClick={(e) => e.stopPropagation()}
-                            className="bg-transparent text-sm font-medium text-gray-800 dark:text-white lya:text-lya-text outline-none cursor-pointer w-[120px] transition-colors
-                               [&::-webkit-calendar-picker-indicator]:opacity-0 
-                               [&::-webkit-calendar-picker-indicator]:absolute 
-                               [&::-webkit-calendar-picker-indicator]:inset-0 
-                               [&::-webkit-calendar-picker-indicator]:w-full 
-                               [&::-webkit-calendar-picker-indicator]:h-full 
-                               [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10" 
-                          />
-                        </div>
+                        <CustomDatePicker
+                          value={customDates.end}
+                          max={maxDateLimit}
+                          rangeStart={customDates.start}
+                          rangeEnd={customDates.end}
+                          onChange={(val) => setCustomDates((prev) => ({ ...prev, end: val }))}
+                          showIcon={false}
+                          align="left"
+                          className="w-[126px]"
+                          buttonClassName="!py-2.5 !px-3 !text-sm !justify-center !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/50"
+                        />
                       </motion.div>
                     )}
                   </div>

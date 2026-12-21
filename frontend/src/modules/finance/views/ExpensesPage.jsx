@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../../hooks/useTheme';
 import { socket } from '../../../api/socket';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -125,8 +126,6 @@ export const ExpensesPage = () => {
 
   const syncTimerRef = useRef(null);
   
-  const isDarkMode = document.documentElement.classList.contains('dark');
-
   const showNotification = (message, type = 'success') => {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 3500);
@@ -378,45 +377,33 @@ export const ExpensesPage = () => {
                         <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 mx-2 hidden sm:block"></div>
                         
                         {/* 🔥 FIX: Fechas Clickeables y con Límite anti-futuro */}
-                        <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative cursor-pointer"
-                             onClick={() => document.getElementById('expense-filter-start').showPicker()} >
-                          <input 
-                            id="expense-filter-start"
-                            type="date" 
-                            max={maxDateLimit}
-                            value={startDate} 
-                            onChange={(e) => handleCustomDateChange(e.target.value, 'start')}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ colorScheme: isDarkMode ? 'dark' : 'light' }}
-                            className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px]
-                              [&::-webkit-calendar-picker-indicator]:opacity-0 
-                              [&::-webkit-calendar-picker-indicator]:absolute 
-                              [&::-webkit-calendar-picker-indicator]:inset-0 
-                              [&::-webkit-calendar-picker-indicator]:w-full 
-                              [&::-webkit-calendar-picker-indicator]:h-full 
-                              [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                          />
-                        </div>
+                        {/* 🔥 Fecha de Inicio */}
+                        <CustomDatePicker
+                          value={startDate}
+                          max={maxDateLimit}
+                          rangeStart={startDate}
+                          rangeEnd={endDate}
+                          onChange={(val) => handleCustomDateChange(val, 'start')}
+                          showIcon={false}
+                          align="left"
+                          className="w-full sm:w-[116px]"
+                          buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                        />
+
                         <span className="text-gray-300 dark:text-gray-600 mx-2 hidden sm:block">-</span>
-                        <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative cursor-pointer"
-                             onClick={() => document.getElementById('expense-filter-end').showPicker()} >
-                          <input 
-                            id="expense-filter-end"
-                            type="date" 
-                            max={maxDateLimit}
-                            value={endDate} 
-                            onChange={(e) => handleCustomDateChange(e.target.value, 'end')}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ colorScheme: isDarkMode ? 'dark' : 'light' }}
-                            className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px]
-                              [&::-webkit-calendar-picker-indicator]:opacity-0 
-                              [&::-webkit-calendar-picker-indicator]:absolute 
-                              [&::-webkit-calendar-picker-indicator]:inset-0 
-                              [&::-webkit-calendar-picker-indicator]:w-full 
-                              [&::-webkit-calendar-picker-indicator]:h-full 
-                              [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                          />
-                        </div>
+
+                        {/* 🔥 Fecha Final */}
+                        <CustomDatePicker
+                          value={endDate}
+                          max={maxDateLimit}
+                          rangeStart={startDate}
+                          rangeEnd={endDate}
+                          onChange={(val) => handleCustomDateChange(val, 'end')}
+                          showIcon={false}
+                          align="right"
+                          className="w-full sm:w-[116px]"
+                          buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                        />
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -447,26 +434,16 @@ export const ExpensesPage = () => {
                       <label className="block text-[10px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/50 tracking-widest mb-2 transition-colors">Fecha del Gasto</label>
                       <div className="flex items-center gap-2">
                         {/* 🔥 FIX: Clickeable y Límite anti-futuro en Formulario */}
-                        <div className="relative flex-1 cursor-pointer" onClick={() => document.getElementById('new-expense-date').showPicker()}>
-                          <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 lya:text-lya-primary pointer-events-none z-20" size={18} />
-                          <input 
-                            id="new-expense-date"
-                            type="date"
-                            required
-                            max={maxDateLimit}
-                            value={expenseDate}
-                            onChange={(e) => setExpenseDate(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ colorScheme: isDarkMode ? 'dark' : 'light' }}
-                            className="w-full pl-12 pr-4 py-3.5 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-lya-border/50 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg text-gray-800 dark:text-white lya:text-lya-text font-bold outline-none focus:ring-2 focus:ring-red-500/50 dark:focus:ring-red-500/40 lya:focus:ring-lya-primary/50 transition-all cursor-pointer relative z-10
-                              [&::-webkit-calendar-picker-indicator]:opacity-0 
-                              [&::-webkit-calendar-picker-indicator]:absolute 
-                              [&::-webkit-calendar-picker-indicator]:inset-0 
-                              [&::-webkit-calendar-picker-indicator]:w-full 
-                              [&::-webkit-calendar-picker-indicator]:h-full 
-                              [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-                          />
-                        </div>
+                       <CustomDatePicker
+                          value={expenseDate}
+                          max={maxDateLimit}
+                          onChange={(val) => setExpenseDate(val)}
+                          align="left"
+                          showTodayButton={true}
+                          allowClear={false}
+                          className="flex-1"
+                          buttonClassName="!py-3.5 !px-4 !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/50"
+                        />
                         <motion.button 
                           type="button"
                           whileTap={{ scale: 0.95 }}

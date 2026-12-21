@@ -3,7 +3,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useInventoryController } from '../controllers/useInventoryController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
-import { ClipboardCheck, Search, AlertCircle, CheckCircle2, Calculator, Loader2, CalendarDays, X } from 'lucide-react';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
+import { ClipboardCheck, Search, AlertCircle, CheckCircle2, Calculator, Loader2, X } from 'lucide-react';
 
 // 🔥 FIX: Formateador y Timezone para evitar brincos UTC
 const getMexicoCityDate = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' }));
@@ -246,28 +247,16 @@ export const InventoryReconciliationPage = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-grow sm:flex-none">
-            {/* 🔥 FIX: Clickeable, límite y zona horaria */}
-            <div 
-              className="relative flex-1 sm:w-40 min-w-[140px] cursor-pointer"
-              onClick={() => document.getElementById('reconciliation-date').showPicker()}
-            >
-              <CalendarDays className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 pointer-events-none z-20" size={18} />
-              <input 
-                id="reconciliation-date"
-                type="date" 
-                max={maxDateLimit}
-                value={reconciliationDate}
-                onChange={(e) => setReconciliationDate(e.target.value)}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 rounded-xl pl-10 pr-4 py-3 text-sm font-medium outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-blue-500/40 lya:focus:ring-lya-secondary/30 transition-all text-gray-800 dark:text-white lya:text-lya-text cursor-pointer relative z-10
-                  [&::-webkit-calendar-picker-indicator]:opacity-0 
-                  [&::-webkit-calendar-picker-indicator]:absolute 
-                  [&::-webkit-calendar-picker-indicator]:inset-0 
-                  [&::-webkit-calendar-picker-indicator]:w-full 
-                  [&::-webkit-calendar-picker-indicator]:h-full 
-                  [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-              />
-            </div>
+            <CustomDatePicker
+              value={reconciliationDate}
+              max={maxDateLimit}
+              onChange={(val) => setReconciliationDate(val)}
+              align="right"
+              showTodayButton={true}
+              allowClear={false}
+              className="flex-1 sm:w-44 min-w-[155px]"
+              buttonClassName="!py-3 !px-3.5 !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg !border-gray-100 dark:!border-gray-700 lya:!border-lya-border/40"
+            />
             <motion.button 
               whileTap={{ scale: 0.95 }}
               onClick={() => setReconciliationDate(maxDateLimit)}

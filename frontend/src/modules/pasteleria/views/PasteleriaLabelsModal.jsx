@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import logoLya from '../../../assets/logo.jpeg';
 import { CustomSelectDropdown } from '../../../components/CustomSelectDropdown';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
+import { CustomTimePicker } from '../../../components/CustomTimePicker';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { usePasteleriaConfig } from '../controllers/usePasteleriaConfig';
 import {
@@ -185,7 +187,7 @@ const PasteleriaLabelVisualCard = ({
   </div>
 );
 
-// Helper para formatear Date local a input datetime-local (YYYY-MM-DDTHH:mm)
+// Helper para formatear Date local a YYYY-MM-DDTHH:mm
 const toDateTimeLocalString = (dateObj) => {
   const y = dateObj.getFullYear();
   const m = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -338,18 +340,49 @@ export const PasteleriaLabelsModal = ({
     return () => clearInterval(interval);
   }, [isOpen, activeTab]);
 
-  // Mínimo permitido en el input (siguiente minuto exacto) y bandera de fecha pasada
-  const minDateTimeLocal = useMemo(
-    () => toDateTimeLocalString(new Date(nowTimestamp + 60 * 1000)),
-    [nowTimestamp]
-  );
+  // Fecha y hora separadas para CustomDatePicker + CustomTimePicker con validación en vivo
+  const vitrinaDatePart = vitrinaFecha ? vitrinaFecha.split('T')[0] : '';
+  const vitrinaTimePart =
+    vitrinaFecha && vitrinaFecha.includes('T')
+      ? vitrinaFecha.split('T')[1].substring(0, 5)
+      : '';
+
+  const minVitrinaDate = useMemo(() => {
+    const d = new Date(nowTimestamp);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [nowTimestamp]);
+
+  const minVitrinaTimeForToday = useMemo(() => {
+    const nextMin = new Date(nowTimestamp + 60 * 1000);
+    const nextMinDate = `${nextMin.getFullYear()}-${String(nextMin.getMonth() + 1).padStart(2, '0')}-${String(nextMin.getDate()).padStart(2, '0')}`;
+    if (nextMinDate !== minVitrinaDate) return '23:59';
+    return `${String(nextMin.getHours()).padStart(2, '0')}:${String(nextMin.getMinutes()).padStart(2, '0')}`;
+  }, [nowTimestamp, minVitrinaDate]);
 
   const isVitrinaFechaInvalida = useMemo(() => {
-    if (!vitrinaFecha) return true;
-    const parsed = new Date(vitrinaFecha);
+    if (!vitrinaDatePart || !vitrinaTimePart) return true;
+    const parsed = new Date(`${vitrinaDatePart}T${vitrinaTimePart}`);
     if (isNaN(parsed.getTime())) return true;
     return parsed.getTime() <= nowTimestamp;
-  }, [vitrinaFecha, nowTimestamp]);
+  }, [vitrinaDatePart, vitrinaTimePart, nowTimestamp]);
+
+  const isVitrinaDateInvalid = !vitrinaDatePart || vitrinaDatePart < minVitrinaDate;
+  const isVitrinaTimeInvalid =
+    !vitrinaTimePart || (vitrinaDatePart === minVitrinaDate && isVitrinaFechaInvalida);
+
+  const handleVitrinaDateChange = (nextDate) => {
+    setVitrinaFecha(nextDate ? `${nextDate}T${vitrinaTimePart || '12:00'}` : '');
+  };
+
+  const handleVitrinaTimeChange = (nextTime) => {
+    setVitrinaFecha(
+      vitrinaDatePart && nextTime
+        ? `${vitrinaDatePart}T${nextTime}`
+        : vitrinaDatePart
+          ? `${vitrinaDatePart}T`
+          : ''
+    );
+  };
 
   // Aplicar valores por defecto de Configuración (Categoría, Tamaño y Sabor) sin sobreescribir si el usuario borra o edita
   useEffect(() => {
@@ -500,7 +533,10 @@ export const PasteleriaLabelsModal = ({
 
     const effectiveCats = previewCats.length > 0 ? previewCats : ['Vitrina'];
     const baseName = (vitrinaPrefijo || `Vitrina · ${effectiveCats[0]}`).trim();
-    const parsedPreviewDate = vitrinaFecha ? new Date(vitrinaFecha) : null;
+    const parsedPreviewDate =
+      vitrinaDatePart && vitrinaTimePart
+        ? new Date(`${vitrinaDatePart}T${vitrinaTimePart}`)
+        : null;
     const safeFechaIso =
       parsedPreviewDate && !isNaN(parsedPreviewDate.getTime())
         ? parsedPreviewDate.toISOString()
@@ -524,7 +560,8 @@ export const PasteleriaLabelsModal = ({
     vitrinaTamanos,
     vitrinaSabores,
     vitrinaPrecio,
-    vitrinaFecha,
+    vitrinaDatePart,
+    vitrinaTimePart,
   ]);
 
   // ==========================================
@@ -648,12 +685,12 @@ export const PasteleriaLabelsModal = ({
     if (isCreatingLote) return;
 
     // Validación exacta al instante del clic (bloquea crear y descargar si ya pasó el tiempo)
-    if (!vitrinaFecha) {
+    if (!vitrinaDatePart || !vitrinaTimePart) {
       showToast?.('Selecciona una fecha y hora de venta / entrega', 'warning');
       return;
     }
 
-    const fechaEntregaDate = new Date(vitrinaFecha);
+    const fechaEntregaDate = new Date(`${vitrinaDatePart}T${vitrinaTimePart}`);
     const ahoraExacto = Date.now();
     if (isNaN(fechaEntregaDate.getTime()) || fechaEntregaDate.getTime() <= ahoraExacto) {
       setNowTimestamp(ahoraExacto);
@@ -1054,11 +1091,14 @@ export const PasteleriaLabelsModal = ({
                   </div>
 
                   {dateFilter === 'CUSTOM' && (
-                    <input
-                      type="date"
+                    <CustomDatePicker
                       value={customDate}
-                      onChange={(e) => setCustomDate(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 text-xs font-black text-gray-700 dark:text-gray-200 outline-none"
+                      onChange={(val) => setCustomDate(val)}
+                      align="left"
+                      showTodayButton={true}
+                      allowClear={false}
+                      className="w-36"
+                      buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-xl !bg-white dark:!bg-gray-900 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/40"
                     />
                   )}
                 </div>
@@ -1600,45 +1640,74 @@ export const PasteleriaLabelsModal = ({
                       </div>
                     </div>
 
-                    {/* 5. Prefijo de nombre + Fecha con validación estricta */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-1.5">
-                          Nombre base (se numera #01, #02...)
-                        </label>
-                        <input
-                          type="text"
-                          value={vitrinaPrefijo}
-                          onChange={(e) => {
-                            setPrefijoEditadoManual(true);
-                            setVitrinaPrefijo(e.target.value);
-                          }}
-                          placeholder="Ej: Vitrina · Rosca"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 text-xs sm:text-sm font-bold text-gray-800 dark:text-white outline-none focus:border-orange-500"
-                        />
+                    {/* 5. Prefijo de nombre */}
+                    <div>
+                      <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text block mb-1.5">
+                        Nombre base (se numera #01, #02...)
+                      </label>
+                      <input
+                        type="text"
+                        value={vitrinaPrefijo}
+                        onChange={(e) => {
+                          setPrefijoEditadoManual(true);
+                          setVitrinaPrefijo(e.target.value);
+                        }}
+                        placeholder="Ej: Vitrina · Rosca"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border border-gray-200 dark:border-gray-700 text-xs sm:text-sm font-bold text-gray-800 dark:text-white outline-none focus:border-orange-500"
+                      />
+                    </div>
+
+                    {/* 6. Fecha + Hora de venta / entrega con CustomDatePicker y CustomTimePicker */}
+                    <div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text flex items-center gap-1 mb-1.5">
+                            <Calendar size={12} /> Fecha de venta / entrega *
+                          </label>
+                          <CustomDatePicker
+                            value={vitrinaDatePart}
+                            min={minVitrinaDate}
+                            onChange={handleVitrinaDateChange}
+                            disabled={isCreatingLote}
+                            align="left"
+                            showTodayButton={true}
+                            allowClear={false}
+                            className="w-full"
+                            buttonClassName={`!py-2.5 !px-3.5 !text-xs !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg ${
+                              isVitrinaDateInvalid
+                                ? '!border-red-500 ring-2 ring-red-500/20'
+                                : '!border-gray-200 dark:!border-gray-700 lya:!border-lya-border/40'
+                            }`}
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text flex items-center gap-1 mb-1.5">
+                            <Clock size={12} /> Hora de entrega *
+                          </label>
+                          <CustomTimePicker
+                            value={vitrinaTimePart}
+                            min={vitrinaDatePart === minVitrinaDate ? minVitrinaTimeForToday : ''}
+                            onChange={handleVitrinaTimeChange}
+                            disabled={isCreatingLote}
+                            align="right"
+                            allowClear={false}
+                            className="w-full"
+                            iconClassName={isVitrinaTimeInvalid ? 'text-red-500' : ''}
+                            buttonClassName={`!py-2.5 !px-3.5 !text-xs !bg-gray-50 dark:!bg-gray-800 lya:!bg-lya-bg ${
+                              isVitrinaTimeInvalid
+                                ? '!border-red-500 ring-2 ring-red-500/20'
+                                : '!border-gray-200 dark:!border-gray-700 lya:!border-lya-border/40'
+                            }`}
+                          />
+                        </div>
                       </div>
 
-                      <div>
-                        <label className="text-xs font-black uppercase tracking-wider text-gray-600 dark:text-gray-300 lya:text-lya-text flex items-center gap-1 mb-1.5">
-                          <Calendar size={12} /> Fecha de venta / entrega *
-                        </label>
-                        <input
-                          type="datetime-local"
-                          min={minDateTimeLocal}
-                          value={vitrinaFecha}
-                          onChange={(e) => setVitrinaFecha(e.target.value)}
-                          className={`w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg border text-xs font-bold text-gray-800 dark:text-white outline-none transition-colors ${
-                            isVitrinaFechaInvalida
-                              ? 'border-red-500 ring-2 ring-red-500/20 focus:border-red-500'
-                              : 'border-gray-200 dark:border-gray-700 focus:border-orange-500'
-                          }`}
-                        />
-                        {isVitrinaFechaInvalida && (
-                          <p className="text-[11px] font-bold text-red-500 mt-1 leading-snug">
-                            La fecha y hora ya pasaron. Elige una fecha y hora futura.
-                          </p>
-                        )}
-                      </div>
+                      {isVitrinaFechaInvalida && (
+                        <p className="text-[11px] font-bold text-red-500 mt-1.5 leading-snug">
+                          La fecha y hora ya pasaron. Elige una fecha y hora futura.
+                        </p>
+                      )}
                     </div>
 
                     {/* Nota opcional */}

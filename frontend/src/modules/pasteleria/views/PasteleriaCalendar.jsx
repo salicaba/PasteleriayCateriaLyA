@@ -4,13 +4,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
   ChevronLeft, ChevronRight, Cake, Clock, CheckCircle2, AlertCircle, FileText,
-  Plus, CalendarDays, Search, Eye, CalendarClock, Loader2, Store, ScanBarcode,
+  Plus, CalendarDays, Eye, CalendarClock, Loader2, Store, ScanBarcode,
   PackageCheck, Ban, AlertTriangle, X, DollarSign, Banknote, Smartphone,
   Wallet, Calculator, MessageCircle
 } from 'lucide-react';
 import { usePedidosController } from '../controllers/usePedidosController';
 import { useBarcodeScanner } from '../../../hooks/useBarcodeScanner';
 import { toLocalDateKey } from '../utils/pasteleriaLabelsPdf';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 import NuevoPedidoModal from './NuevoPedidoModal';
 import TicketPasteleriaModal from './TicketPasteleriaModal';
 import DetallePedidoModal from './DetallePedidoModal';
@@ -118,13 +119,12 @@ export default function PasteleriaCalendar() {
   const prevMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1));
   const nextMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1));
 
-  const handleDateSearch = (e) => {
-    const dateVal = e.target.value;
+  const handleDateSearch = (dateVal) => {
     setFechaBusqueda(dateVal);
     if (!dateVal) return;
 
     const [year, month, day] = dateVal.split('-');
-    const newDate = new Date(year, month - 1, day, 12, 0, 0);
+    const newDate = new Date(Number(year), Number(month) - 1, Number(day), 12, 0, 0);
 
     setCurrentMonth(newDate);
     setSelectedDate(newDate);
@@ -245,26 +245,16 @@ export default function PasteleriaCalendar() {
             <span>Etiquetas</span>
           </motion.button>
 
-          <div className="flex-1 sm:flex-initial flex items-center gap-3 bg-gray-50 dark:bg-gray-800/50 lya:bg-lya-bg p-2 rounded-[1.2rem] border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 focus-within:ring-2 focus-within:ring-emerald-500/30 transition-all">
-            <div className="bg-white dark:bg-gray-700 lya:bg-lya-surface p-2 rounded-xl text-emerald-500 lya:text-lya-primary shadow-sm">
-              <Search size={16} />
-            </div>
-            <div className="relative flex flex-col pr-2 flex-1">
-              <label className="text-[10px] font-black text-gray-400 lya:text-lya-text/50 uppercase tracking-wider">Ir a fecha</label>
-              <input
-                type="date"
-                value={fechaBusqueda}
-                onChange={handleDateSearch}
-                className="bg-transparent border-none outline-none text-sm font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text cursor-pointer leading-none w-full 
-                  [&::-webkit-calendar-picker-indicator]:opacity-0 
-                  [&::-webkit-calendar-picker-indicator]:absolute 
-                  [&::-webkit-calendar-picker-indicator]:inset-0 
-                  [&::-webkit-calendar-picker-indicator]:w-full 
-                  [&::-webkit-calendar-picker-indicator]:h-full 
-                  [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-              />
-            </div>
-          </div>
+          <CustomDatePicker
+            value={fechaBusqueda}
+            onChange={handleDateSearch}
+            placeholder="Ir a fecha..."
+            align="right"
+            showTodayButton={true}
+            allowClear={true}
+            className="flex-1 sm:flex-initial sm:w-48"
+            buttonClassName="!py-2.5 !px-3.5 !bg-gray-50 dark:!bg-gray-800/50 lya:!bg-lya-bg !border-gray-200 dark:!border-gray-700 lya:!border-lya-border/40"
+          />
         </div>
       </header>
 

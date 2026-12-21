@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { useReportsController } from '../controllers/useReportsController';
 import { useTheme } from '../../../hooks/useTheme';
+import { CustomDatePicker } from '../../../components/CustomDatePicker';
 
 const COLORS = {
   primary: ['#f97316', '#8b5cf6', '#10b981', '#0ea5e9'], 
@@ -214,9 +215,8 @@ export const ReportsPage = () => {
     setDateRange({ start, end });
   };
 
-  const handleDateChange = (e, type) => {
+  const handleDateChange = (val, type) => {
     setTimeRange('custom');
-    const val = e.target.value;
     
     if (!val) {
       setDateRange(prev => ({ ...prev, [type]: null }));
@@ -338,6 +338,9 @@ export const ReportsPage = () => {
     return `${y}-${m}-${d}`;
   };
 
+  const startDateStr = formatLocalInputDate(dateRange.start);
+  const endDateStr = formatLocalInputDate(dateRange.end);
+
   return (
     <motion.div 
       initial={{ opacity: 0, y: 10 }}
@@ -410,47 +413,33 @@ export const ReportsPage = () => {
                 >
                   <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 lya:bg-lya-border/40 mx-2 hidden sm:block"></div>
                   
-                  {/* 🔥 Fecha de Inicio Clickeable */}
-                  <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative">
-                    <input 
-                      id="report-start-date"
-                      type="date" 
-                      value={formatLocalInputDate(dateRange.start)} 
-                      max={maxDateLimit}
-                      onChange={(e) => handleDateChange(e, 'start')}
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ colorScheme: theme === 'dark' ? 'dark' : 'light' }}
-                      className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px]
-                        [&::-webkit-calendar-picker-indicator]:opacity-0 
-                        [&::-webkit-calendar-picker-indicator]:absolute 
-                        [&::-webkit-calendar-picker-indicator]:inset-0 
-                        [&::-webkit-calendar-picker-indicator]:w-full 
-                        [&::-webkit-calendar-picker-indicator]:h-full 
-                        [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                    />
-                  </div>
+                  {/* 🔥 Fecha de Inicio */}
+                  <CustomDatePicker
+                    value={startDateStr}
+                    max={maxDateLimit}
+                    rangeStart={startDateStr}
+                    rangeEnd={endDateStr}
+                    onChange={(val) => handleDateChange(val, 'start')}
+                    showIcon={false}
+                    align="left"
+                    className="w-full sm:w-[116px]"
+                    buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                  />
 
                   <span className="text-gray-300 dark:text-gray-600 mx-2 hidden sm:block">-</span>
 
-                  {/* 🔥 Fecha Final Clickeable */}
-                  <div className="flex items-center w-full sm:w-auto bg-white dark:bg-gray-700 lya:bg-lya-surface border border-gray-200 dark:border-gray-600 lya:border-lya-border/40 px-2 py-1.5 rounded-lg relative">
-                    <input 
-                      id="report-end-date"
-                      type="date" 
-                      value={formatLocalInputDate(dateRange.end)} 
-                      max={maxDateLimit}
-                      onChange={(e) => handleDateChange(e, 'end')}
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ colorScheme: theme === 'dark' ? 'dark' : 'light' }}
-                      className="bg-transparent text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 outline-none cursor-pointer w-[110px]
-                        [&::-webkit-calendar-picker-indicator]:opacity-0 
-                        [&::-webkit-calendar-picker-indicator]:absolute 
-                        [&::-webkit-calendar-picker-indicator]:inset-0 
-                        [&::-webkit-calendar-picker-indicator]:w-full 
-                        [&::-webkit-calendar-picker-indicator]:h-full 
-                        [&::-webkit-calendar-picker-indicator]:cursor-pointer z-10"
-                    />
-                  </div>
+                  {/* 🔥 Fecha Final */}
+                  <CustomDatePicker
+                    value={endDateStr}
+                    max={maxDateLimit}
+                    rangeStart={startDateStr}
+                    rangeEnd={endDateStr}
+                    onChange={(val) => handleDateChange(val, 'end')}
+                    showIcon={false}
+                    align="right"
+                    className="w-full sm:w-[116px]"
+                    buttonClassName="!py-1.5 !px-2.5 !text-xs !rounded-lg !justify-center !bg-white dark:!bg-gray-700 lya:!bg-lya-surface !border-gray-200 dark:!border-gray-600 lya:!border-lya-border/40"
+                  />
                 </motion.div>
               )}
             </AnimatePresence>
