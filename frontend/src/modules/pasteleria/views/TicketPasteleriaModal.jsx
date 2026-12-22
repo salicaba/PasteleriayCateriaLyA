@@ -172,20 +172,26 @@ export default function TicketPasteleriaModal({
     const mensajeWhatsApp = buildPasteleriaWhatsappMessage({
       pedido,
       finanzas,
-      transferInfo,
       intent: 'ticket',
     });
 
-    if (!pedido.comprobanteEnviado) {
-      onWhatsappSent?.(pedido.id);
+    const orderHasValidPhone = Boolean(extractValidMexicoPhone(pedido.telefono));
+    const phoneToSave = !orderHasValidPhone ? phoneNumber : undefined;
+
+    if (!pedido.comprobanteEnviado || phoneToSave) {
+      onWhatsappSent?.(pedido.id, phoneToSave);
     }
 
-    const successMessage =
+    const baseMessage =
       ticketWhatsappMode === 'initial'
         ? 'El comprobante inicial ha sido preparado para WhatsApp.'
         : ticketWhatsappMode === 'delivered_ticket'
           ? 'El comprobante final ha sido preparado para WhatsApp.'
           : 'El comprobante actualizado ha sido preparado para WhatsApp.';
+
+    const successMessage = phoneToSave
+      ? 'Comprobante listo para WhatsApp y celular guardado en el pedido.'
+      : baseMessage;
 
     openPasteleriaWhatsapp({
       phone: phoneNumber,

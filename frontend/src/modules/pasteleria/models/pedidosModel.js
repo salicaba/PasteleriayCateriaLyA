@@ -99,11 +99,12 @@ export const marcarEtiquetasImpresasReal = async (ids) => {
   }
 };
 
-// 🔥 NUEVO: Marcar que ya se envió el primer mensaje/comprobante por WhatsApp
-export const marcarComprobanteEnviadoReal = async (id) => {
+// 🔥 NUEVO: Marcar primer envío por WhatsApp (y guardar teléfono si el pedido no tenía)
+export const marcarComprobanteEnviadoReal = async (id, telefono) => {
   try {
     const cleanId = encodeURIComponent(String(id || '').trim().toUpperCase());
-    const response = await client.put(`${API_URL}/${cleanId}/comprobante-enviado`);
+    const payload = telefono ? { telefono } : {};
+    const response = await client.put(`${API_URL}/${cleanId}/comprobante-enviado`, payload);
     return response.data;
   } catch (error) {
     console.error("Error al marcar comprobante enviado:", error);

@@ -593,13 +593,28 @@ export const marcarEtiquetasImpresas = async (req, res) => {
 export const marcarComprobanteEnviado = async (req, res) => {
   try {
     const { id } = req.params;
+    const { telefono } = req.body || {};
     const pedido = await PasteleriaOrder.findByPk(id);
     if (!pedido) {
       return res.status(404).json({ message: 'Pedido no encontrado' });
     }
 
+    let changed = false;
+
     if (!pedido.comprobanteEnviado) {
       pedido.comprobanteEnviado = true;
+      changed = true;
+    }
+
+    // Si el pedido no tenía un celular válido de 10 dígitos, guardamos el que se ingresó en el ticket
+    const currentDigits = String(pedido.telefono || '').replace(/\D/g, '');
+    const incomingDigits = String(telefono || '').replace(/\D/g, '');
+    if (currentDigits.length < 10 && incomingDigits.length >= 10) {
+      pedido.telefono = incomingDigits.slice(-10);
+      changed = true;
+    }
+
+    if (changed) {
       await pedido.save();
       emitPasteleriaUpdate('updated', pedido);
     }

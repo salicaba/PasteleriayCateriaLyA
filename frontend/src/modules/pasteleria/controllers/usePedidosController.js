@@ -380,28 +380,42 @@ export const usePedidosController = () => {
     }
   };
 
-  // 🔥 NUEVO: Marca el primer envío por WhatsApp en BD + estado local (optimista)
-  const marcarComprobanteEnviado = useCallback(async (pedidoId) => {
+  // 🔥 NUEVO: Marca el primer envío por WhatsApp en BD y guarda el teléfono si el pedido no tenía
+  const marcarComprobanteEnviado = useCallback(async (pedidoId, telefonoOpcional) => {
     if (!pedidoId) return;
     const actual = pedidosRef.current.find((p) => p.id === pedidoId);
-    if (actual?.comprobanteEnviado) return;
+
+    const incomingDigits = String(telefonoOpcional || '').replace(/\D/g, '');
+    const validNewPhone = incomingDigits.length >= 10 ? incomingDigits.slice(-10) : '';
+    const actualHasValidPhone = String(actual?.telefono || '').replace(/\D/g, '').length >= 10;
+    const shouldSavePhone = Boolean(validNewPhone && !actualHasValidPhone);
+
+    if (actual?.comprobanteEnviado && !shouldSavePhone) return;
+
+    const patch = {
+      comprobanteEnviado: true,
+      ...(shouldSavePhone ? { telefono: validNewPhone } : {}),
+    };
 
     setPedidos((prev) =>
-      prev.map((p) => (p.id === pedidoId ? { ...p, comprobanteEnviado: true } : p))
+      prev.map((p) => (p.id === pedidoId ? { ...p, ...patch } : p))
     );
     setDetalleModal((prev) =>
       prev.isOpen && prev.pedido?.id === pedidoId
-        ? { ...prev, pedido: { ...prev.pedido, comprobanteEnviado: true } }
+        ? { ...prev, pedido: { ...prev.pedido, ...patch } }
         : prev
     );
     setTicketModal((prev) =>
       prev.isOpen && prev.pedido?.id === pedidoId
-        ? { ...prev, pedido: { ...prev.pedido, comprobanteEnviado: true } }
+        ? { ...prev, pedido: { ...prev.pedido, ...patch } }
         : prev
     );
 
     try {
-      const res = await marcarComprobanteEnviadoReal(pedidoId);
+      const res = await marcarComprobanteEnviadoReal(
+        pedidoId,
+        shouldSavePhone ? validNewPhone : undefined
+      );
       const updated = res?.data;
       if (updated?.id) {
         upsertPedidoInState(updated);

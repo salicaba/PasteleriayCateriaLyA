@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  Landmark, Copy, Check, MessageCircle, AlertCircle, Settings, Cake 
+  Landmark, Copy, Check, MessageCircle, AlertCircle, Settings, Cake, DollarSign 
 } from 'lucide-react';
 import { socket } from '../../../api/socket.js';
 import client from '../../../api/client';
@@ -21,6 +21,7 @@ export const TransferenciasView = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
+  const [montoTransferido, setMontoTransferido] = useState('');
 
   // 🔥 CONTEXTO INTELIGENTE POR URL (Pastelería vs. QR Público Cafetería)
   const pasteleriaCtx = useMemo(() => {
@@ -174,16 +175,28 @@ export const TransferenciasView = () => {
     let rawMessage = '';
 
     if (pasteleriaCtx.isPasteleria) {
+      const montoIngresado = parseFloat(montoTransferido);
+      const tieneMontoValido = Number.isFinite(montoIngresado) && montoIngresado > 0;
+
+      let montoLinea = '💵 *Monto transferido:* $[Escribe el monto]';
+      if (tieneMontoValido) {
+        if (pasteleriaCtx.montoNum > 0) {
+          const etiquetaPago =
+            montoIngresado >= pasteleriaCtx.montoNum - 0.009 ? 'Liquidación' : 'Abono';
+          montoLinea = `💵 *Monto transferido:* $${montoIngresado.toFixed(2)} (${etiquetaPago})`;
+        } else {
+          montoLinea = `💵 *Monto transferido:* $${montoIngresado.toFixed(2)}`;
+        }
+      } else if (pasteleriaCtx.montoNum > 0) {
+        montoLinea = `💵 *Monto transferido:* $[Escribe el monto] (Saldo pendiente: $${pasteleriaCtx.montoNum.toFixed(2)})`;
+      }
+
       const lines = [
         '¡Hola! Envío mi comprobante de transferencia para mi pedido de *Pastelería 𝓛𝔂𝓪* 🎂',
         '',
         ...(pasteleriaCtx.folio ? [`🧾 *Folio:* ${pasteleriaCtx.folio}`] : []),
         `👤 *Cliente:* ${pasteleriaCtx.cliente || '[Escribe tu nombre]'}`,
-        `💵 *Monto transferido:* ${
-          pasteleriaCtx.montoNum > 0
-            ? `$${pasteleriaCtx.montoNum.toFixed(2)}`
-            : '$[Escribe el monto]'
-        }`,
+        montoLinea,
         '',
         'Adjunto el comprobante:',
       ];
@@ -401,6 +414,52 @@ export const TransferenciasView = () => {
                 'Por favor, no olvides escribir tu número de mesa o nombre en el concepto de tu transferencia y enviarnos tu comprobante.'
               )}
             </p>
+
+            {/* Campo opcional de monto transferido (solo para pedidos de Pastelería) */}
+            {pasteleriaCtx.isPasteleria && (
+              <div className="mb-4 text-left space-y-2">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <label
+                    htmlFor="monto-transferido-input"
+                    className="text-[10px] font-black uppercase tracking-wider text-emerald-700/80 dark:text-emerald-300/80 lya:text-lya-text/60"
+                  >
+                    ¿Cuánto transferiste? (opcional)
+                  </label>
+                  {pasteleriaCtx.montoNum > 0 && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setMontoTransferido(pasteleriaCtx.montoNum.toFixed(2))}
+                      className="text-[10px] font-black px-2.5 py-1 rounded-lg bg-emerald-500/15 dark:bg-emerald-500/20 lya:bg-lya-primary/15 text-emerald-700 dark:text-emerald-300 lya:text-lya-primary transition-colors outline-none"
+                    >
+                      Liquidar (${pasteleriaCtx.montoNum.toFixed(2)})
+                    </motion.button>
+                  )}
+                </div>
+                <div className="relative">
+                  <DollarSign
+                    size={16}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-600/70 dark:text-emerald-400/70 lya:text-lya-text/50 pointer-events-none"
+                  />
+                  <input
+                    id="monto-transferido-input"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={montoTransferido}
+                    onChange={(e) => setMontoTransferido(e.target.value)}
+                    placeholder={
+                      pasteleriaCtx.montoNum > 0
+                        ? `Ej. 500 o ${pasteleriaCtx.montoNum.toFixed(2)}`
+                        : 'Ej. 500.00'
+                    }
+                    className="w-full pl-9 pr-4 py-3 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border border-emerald-200 dark:border-emerald-800/60 lya:border-lya-border/40 text-sm font-black text-gray-900 dark:text-white lya:text-lya-text placeholder:font-medium placeholder:text-gray-400 dark:placeholder:text-gray-500 outline-none focus:ring-2 focus:ring-emerald-500/30 lya:focus:ring-lya-primary/30 transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                </div>
+              </div>
+            )}
+
             <motion.button 
               whileTap={{ scale: 0.95 }}
               onClick={handleWhatsApp}
