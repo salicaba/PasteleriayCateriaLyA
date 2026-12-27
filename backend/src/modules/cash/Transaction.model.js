@@ -8,7 +8,7 @@ const Transaction = sequelize.define('Transaction', {
     defaultValue: DataTypes.UUIDV4,
     primaryKey: true,
   },
-  folio: { 
+  folio: {
     type: DataTypes.STRING,
     allowNull: true,
     unique: true
@@ -26,7 +26,7 @@ const Transaction = sequelize.define('Transaction', {
     defaultValue: 'NONE',
     allowNull: false
   },
-  paymentMethod: { 
+  paymentMethod: {
     type: DataTypes.ENUM('CASH', 'TRANSFER', 'CARD'),
     defaultValue: 'CASH',
     allowNull: true,
@@ -36,13 +36,12 @@ const Transaction = sequelize.define('Transaction', {
     allowNull: false,
   },
   description: {
-    // 🔥 EL CAMBIO ESTÁ AQUÍ: Cambiamos STRING por TEXT para quitar el límite de 255 caracteres
     type: DataTypes.TEXT,
     allowNull: false,
   },
   referenceId: {
-    type: DataTypes.STRING, 
-    allowNull: true, 
+    type: DataTypes.STRING,
+    allowNull: true,
   },
   status: {
     type: DataTypes.ENUM('ACTIVE', 'CANCELLED'),
@@ -57,6 +56,10 @@ const Transaction = sequelize.define('Transaction', {
     allowNull: true,
   },
   createdBy: {
+    type: DataTypes.UUID,
+    allowNull: true,
+  },
+  shiftId: {
     type: DataTypes.UUID,
     allowNull: true,
   }

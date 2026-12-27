@@ -2,7 +2,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Check } from 'lucide-react';
 
 export const CustomSelectDropdown = ({
   value,
@@ -15,17 +15,23 @@ export const CustomSelectDropdown = ({
   disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [menuStyle, setMenuStyle] = useState({ top: 0, left: 0, width: 0, openUp: false });
+  const [menuStyle, setMenuStyle] = useState({
+    top: 0,
+    bottom: undefined,
+    left: 0,
+    width: 0,
+    openUp: false,
+  });
   const containerRef = useRef(null);
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
 
-  const updatePosition = useCallback(() => {
-    if (!buttonRef.current) return;
+  const computePosition = useCallback(() => {
+    if (!buttonRef.current) return null;
     const rect = buttonRef.current.getBoundingClientRect();
-    const estimatedMenuHeight = Math.min(options.length * 40 + 16, 264);
+    const estimatedMenuHeight = Math.min(options.length * 42 + 16, 264);
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
     const openUp = spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow;
@@ -33,13 +39,30 @@ export const CustomSelectDropdown = ({
     const margin = 12;
     const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
 
-    setMenuStyle({
-      top: openUp ? rect.top - 8 : rect.bottom + 8,
+    return {
+      top: openUp ? undefined : rect.bottom + 8,
+      bottom: openUp ? window.innerHeight - rect.top + 8 : undefined,
       left,
       width,
       openUp,
-    });
+    };
   }, [options.length]);
+
+  const updatePosition = useCallback(() => {
+    const next = computePosition();
+    if (next) setMenuStyle(next);
+  }, [computePosition]);
+
+  const handleToggle = () => {
+    if (disabled) return;
+    if (!isOpen) {
+      const next = computePosition();
+      if (next) setMenuStyle(next);
+      setIsOpen(true);
+    } else {
+      setIsOpen(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,7 +104,7 @@ export const CustomSelectDropdown = ({
         ref={buttonRef}
         type="button"
         disabled={disabled}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={handleToggle}
         className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-gray-900 lya:bg-lya-surface border text-xs sm:text-sm font-bold text-gray-800 dark:text-white lya:text-lya-text transition-all outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
           isOpen
             ? 'border-orange-400 dark:border-orange-500 lya:border-lya-primary ring-2 ring-orange-500/15 lya:ring-lya-primary/20 shadow-sm'
@@ -117,13 +140,13 @@ export const CustomSelectDropdown = ({
                 initial={{ opacity: 0, y: menuStyle.openUp ? 6 : -6, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: menuStyle.openUp ? 6 : -6, scale: 0.98 }}
-                transition={{ duration: 0.15, ease: 'easeOut' }}
+                transition={{ duration: 0.14, ease: 'easeOut' }}
                 style={{
                   position: 'fixed',
                   top: menuStyle.top,
+                  bottom: menuStyle.bottom,
                   left: menuStyle.left,
                   width: menuStyle.width,
-                  transform: menuStyle.openUp ? 'translateY(-100%)' : undefined,
                 }}
                 className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-2xl shadow-xl shadow-gray-900/10 dark:shadow-black/40 border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 py-1.5 z-[9999] max-h-64 overflow-y-auto custom-scrollbar"
               >
@@ -133,6 +156,7 @@ export const CustomSelectDropdown = ({
                     <button
                       key={String(opt.value)}
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         onChange(opt.value);
                         setIsOpen(false);
@@ -144,6 +168,7 @@ export const CustomSelectDropdown = ({
                       }`}
                     >
                       <span className="truncate">{opt.label}</span>
+                      {isSelected && <Check size={15} strokeWidth={3} className="shrink-0" />}
                     </button>
                   );
                 })}

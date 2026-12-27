@@ -9,6 +9,8 @@ import { getIO } from '../../config/socket.js';
 
 // 🔥 1. IMPORTAMOS SUPABASE PARA EL STORAGE
 import { createClient } from '@supabase/supabase-js';
+import CashShift from '../cash/CashShift.model.js';
+import { requireActiveShift } from '../cash/shift.service.js';
 
 // Inicializamos el cliente apuntando a tu proyecto
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -37,6 +39,91 @@ const emitPasteleriaBatchUpdate = (action, payload) => {
   } catch (err) {
     console.warn('⚠️ Socket.io no está listo para emitir batch de pastelería:', err.message);
   }
+};
+
+const emitCashUpdated = (action, payload = {}) => {
+  try {
+    const io = getIO();
+    if (io) io.emit('cash:updated', { action, ...payload });
+  } catch (err) {
+    console.warn('⚠️ Socket.io no está listo para emitir cash:updated:', err.message);
+  }
+};
+
+/**
+ * Cancela transacciones de un pedido de Pastelería respetando la inmutabilidad de cortes cerrados:
+ * - Si el abono pertenece al turno actual abierto (o histórico sin turno): se marca CANCELLED.
+ * - Si el abono pertenece a un turno ya CERRADO: NO se toca el corte viejo; se exige turno abierto
+ *   actual y se crea un reembolso (EXPENSE / REFUND) en el turno activo.
+ */
+const handlePasteleriaCancellationTransactions = async (pedido, userId, t) => {
+  const activeTxs = await Transaction.findAll({
+    where: { referenceId: pedido.id, source: 'PASTELERIA', status: 'ACTIVE' },
+    include: [{ model: CashShift, as: 'shift', attributes: ['id', 'folio', 'status'], required: false }],
+    transaction: t,
+  });
+
+  if (activeTxs.length === 0) return false;
+
+  const closedShiftTxs = activeTxs.filter((tx) => tx.shift && tx.shift.status === 'CLOSED');
+  const mutableTxs = activeTxs.filter((tx) => !tx.shift || tx.shift.status !== 'CLOSED');
+  const localNow = new Date();
+
+  // 1. Abonos de cortes cerrados -> reembolso neto por método en el turno activo actual
+  if (closedShiftTxs.length > 0) {
+    const netByMethod = {};
+    const closedFolios = new Set();
+
+    for (const tx of closedShiftTxs) {
+      const method = tx.paymentMethod || 'CASH';
+      const signedAmount =
+        tx.type === 'EXPENSE' || tx.expenseCategory === 'REFUND'
+          ? -Math.abs(Number(tx.amount))
+          : Number(tx.amount);
+      netByMethod[method] = (netByMethod[method] || 0) + signedAmount;
+      if (tx.shift?.folio) closedFolios.add(tx.shift.folio);
+    }
+
+    const refundableEntries = Object.entries(netByMethod).filter(([, net]) => net > 0.009);
+
+    if (refundableEntries.length > 0) {
+      const activeShift = await requireActiveShift({ transaction: t });
+      const folioRef = Array.from(closedFolios).join(', ');
+
+      for (const [method, refundAmt] of refundableEntries) {
+        const folioDev = `DEV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+        await Transaction.create(
+          {
+            folio: folioDev,
+            type: 'EXPENSE',
+            source: 'PASTELERIA',
+            expenseCategory: 'REFUND',
+            paymentMethod: method,
+            amount: Number(refundAmt.toFixed(2)),
+            description: `Reembolso por cancelación Pedido: ${pedido.cliente || 'Cliente'} ${pedido.id} [Corte cerrado: ${folioRef}]`,
+            referenceId: pedido.id,
+            shiftId: activeShift.id,
+            createdBy: userId,
+            createdAt: localNow,
+          },
+          { transaction: t }
+        );
+      }
+    }
+  }
+
+  // 2. Abonos del turno abierto actual -> se cancelan directamente sin duplicar
+  if (mutableTxs.length > 0) {
+    await Transaction.update(
+      { status: 'CANCELLED', cancelledBy: userId, cancelledAt: localNow },
+      {
+        where: { id: { [Op.in]: mutableTxs.map((tx) => tx.id) } },
+        transaction: t,
+      }
+    );
+  }
+
+  return true;
 };
 
 // =========================================================================
@@ -289,39 +376,47 @@ const uploadImagesToStorage = async (imagenesEntrantes, pedidoId) => {
 export const createPedido = async (req, res) => {
   try {
     const userId = req.user?.id || req.userId || req.usuario?.id || null;
-    
     const { abonos, anticipo, metodoPagoAnticipo, metodoPago, metodo, imagenesReferencia, ...pedidoData } = req.body;
+
+    const montoAnticipo = parseFloat(anticipo);
+    let activeShift = null;
+
+    // Solo exigimos turno abierto si el pedido trae anticipo mayor a $0
+    if (montoAnticipo > 0) {
+      activeShift = await requireActiveShift();
+    }
 
     const randomNum = Math.floor(100 + Math.random() * 900);
     const newId = `PED-${Date.now().toString().slice(-6)}${randomNum}`;
 
     let abonosParaGuardar = [];
     const localNow = new Date();
+    let createdTx = null;
 
-    const montoAnticipo = parseFloat(anticipo);
     if (montoAnticipo > 0) {
       const metodoReal = metodoPagoAnticipo || metodoPago || metodo || '';
       const metodoSafe = String(metodoReal).toLowerCase();
-      
+
       let dbMethod = 'CASH';
       if (metodoSafe.includes('transf')) dbMethod = 'TRANSFER';
       else if (metodoSafe.includes('tarj') || metodoSafe.includes('card')) dbMethod = 'CARD';
 
-      const tx = await Transaction.create({
+      createdTx = await Transaction.create({
         source: 'PASTELERIA',
-        paymentMethod: dbMethod, 
+        paymentMethod: dbMethod,
         amount: montoAnticipo,
         description: `Anticipo Pedido: ${pedidoData.cliente || 'Público General'} ${newId}`,
         referenceId: newId,
         createdBy: userId,
-        createdAt: localNow 
+        shiftId: activeShift.id,
+        createdAt: localNow
       });
-      
+
       abonosParaGuardar.push({
-        id: tx.id,
+        id: createdTx.id,
         fecha: localNow.toISOString(),
         monto: montoAnticipo,
-        metodo: dbMethod === 'TRANSFER' ? 'transferencia' : dbMethod === 'CARD' ? 'tarjeta' : 'efectivo' 
+        metodo: dbMethod === 'TRANSFER' ? 'transferencia' : dbMethod === 'CARD' ? 'tarjeta' : 'efectivo'
       });
     }
 
@@ -332,15 +427,24 @@ export const createPedido = async (req, res) => {
       ...pedidoData,
       tipoPedido: pedidoData.tipoPedido === 'VITRINA' ? 'VITRINA' : 'ENCARGO',
       imagenesReferencia: imagenesFinales,
-      abonos: abonosParaGuardar 
+      abonos: abonosParaGuardar
     });
 
     emitPasteleriaUpdate('created', nuevoPedido);
+    if (createdTx) {
+      emitCashUpdated('pasteleria_anticipo', { transactionId: createdTx.id, shiftId: activeShift.id });
+    }
 
     res.status(201).json({ data: nuevoPedido });
   } catch (error) {
-    console.error("🔥 Error crítico al crear pedido:", error);
-    res.status(500).json({ message: "Error al crear el pedido", details: error.message });
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
+    console.error('🔥 Error crítico al crear pedido:', error);
+    res.status(500).json({ message: 'Error al crear el pedido', details: error.message });
   }
 };
 
@@ -630,30 +734,29 @@ export const marcarComprobanteEnviado = async (req, res) => {
 
 // 🔥 Actualizar un pedido completo (Con Inteligencia de Reembolsos Blindada)
 export const updatePedido = async (req, res) => {
-  const t = await sequelize.transaction(); 
+  const t = await sequelize.transaction();
   try {
     const { id } = req.params;
     const userId = req.user?.id || req.userId || req.usuario?.id || null;
     const pedido = await PasteleriaOrder.findByPk(id, { transaction: t });
-    
+
     if (!pedido) {
       await t.rollback();
-      return res.status(404).json({ message: "Pedido no encontrado" });
+      return res.status(404).json({ message: 'Pedido no encontrado' });
     }
 
-    const { 
-        id: reqId, 
-        createdAt, 
-        updatedAt, 
-        abonos, 
-        imagenesReferencia, 
-        anticipo, 
-        metodoPagoAnticipo,
-        metodoReembolso,
-        ...updateData 
+    const {
+      id: reqId,
+      createdAt,
+      updatedAt,
+      abonos,
+      imagenesReferencia,
+      anticipo,
+      metodoPagoAnticipo,
+      metodoReembolso,
+      ...updateData
     } = req.body;
 
-    // 🔥 BLINDAJE: Solo tocamos imagenesReferencia si fue enviado explícitamente en el body
     if (imagenesReferencia !== undefined) {
       if (Array.isArray(imagenesReferencia) && imagenesReferencia.length > 0) {
         updateData.imagenesReferencia = await uploadImagesToStorage(imagenesReferencia, pedido.id);
@@ -663,18 +766,20 @@ export const updatePedido = async (req, res) => {
     }
 
     const localNow = new Date();
+    let refundCreated = false;
 
-    // LÓGICA DE REEMBOLSO AUTOMÁTICO
+    // LÓGICA DE REEMBOLSO AUTOMÁTICO POR AJUSTE DE PRECIO
     const nuevoCosto = parseFloat(updateData.costoTotal);
     const costoAnterior = parseFloat(pedido.costoTotal);
-    
+
     if (!isNaN(nuevoCosto) && !isNaN(costoAnterior) && nuevoCosto < costoAnterior) {
       const abonosActuales = pedido.abonos || [];
       const totalPagado = abonosActuales.reduce((sum, ab) => sum + parseFloat(ab.monto), 0);
-      
+
       if (totalPagado > nuevoCosto) {
+        const activeShift = await requireActiveShift({ transaction: t });
         const devolucion = totalPagado - nuevoCosto;
-        
+
         const metodoSafe = String(metodoReembolso || 'efectivo').toLowerCase();
         let dbMethod = 'CASH';
         if (metodoSafe.includes('transf')) dbMethod = 'TRANSFER';
@@ -683,35 +788,47 @@ export const updatePedido = async (req, res) => {
         const tx = await Transaction.create({
           source: 'PASTELERIA',
           paymentMethod: dbMethod,
-          amount: -Math.abs(devolucion), 
+          amount: -Math.abs(devolucion),
           description: `Devolución de saldo a favor por ajuste de precio. Pedido: ${updateData.cliente || pedido.cliente} ${pedido.id}`,
           referenceId: pedido.id,
           createdBy: userId,
+          shiftId: activeShift.id,
           createdAt: localNow
         }, { transaction: t });
+
+        refundCreated = true;
 
         const abonoReembolso = {
           id: tx.id,
           fecha: localNow.toISOString(),
-          monto: -Math.abs(devolucion), 
+          monto: -Math.abs(devolucion),
           metodo: metodoSafe === 'transferencia' ? 'transferencia' : 'efectivo',
           nota: 'Devolución automática'
         };
-        
+
         updateData.abonos = [...abonosActuales, abonoReembolso];
       }
     }
 
     await pedido.update(updateData, { transaction: t });
-    
+
     await t.commit();
     emitPasteleriaUpdate('updated', pedido);
+    if (refundCreated) {
+      emitCashUpdated('pasteleria_refund', { pedidoId: pedido.id });
+    }
 
     res.json({ data: pedido });
   } catch (error) {
     await t.rollback();
-    console.error("🔥 Error al editar pedido:", error.message, error.sql);
-    res.status(500).json({ message: "Error al actualizar el pedido", details: error.message });
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
+    console.error('🔥 Error al editar pedido:', error.message, error.sql);
+    res.status(500).json({ message: 'Error al actualizar el pedido', details: error.message });
   }
 };
 
@@ -722,24 +839,30 @@ export const updatePedido = async (req, res) => {
 export const addAbono = async (req, res) => {
   try {
     const { id } = req.params;
-    const { monto, metodo, metodoPago } = req.body; 
-    
+    const { monto, metodo, metodoPago } = req.body;
     const userId = req.user?.id || req.userId || req.usuario?.id || null;
+
+    const montoNum = parseFloat(monto);
+    if (isNaN(montoNum) || montoNum <= 0) {
+      return res.status(400).json({ message: 'El monto del abono debe ser mayor a $0.00' });
+    }
 
     const pedido = await PasteleriaOrder.findByPk(id);
     if (!pedido) {
-      return res.status(404).json({ message: "Pedido no encontrado" });
+      return res.status(404).json({ message: 'Pedido no encontrado' });
     }
+
+    const activeShift = await requireActiveShift();
 
     const metodoReal = metodo || metodoPago || '';
     const metodoSafe = String(metodoReal).toLowerCase();
-    
+
     let dbMethod = 'CASH';
     if (metodoSafe.includes('transf')) dbMethod = 'TRANSFER';
     else if (metodoSafe.includes('tarj') || metodoSafe.includes('card')) dbMethod = 'CARD';
 
     const abonosActuales = pedido.abonos || [];
-    const totalPagado = abonosActuales.reduce((sum, ab) => sum + parseFloat(ab.monto), 0) + parseFloat(monto);
+    const totalPagado = abonosActuales.reduce((sum, ab) => sum + parseFloat(ab.monto), 0) + montoNum;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const isLiquidacion = totalPagado >= costoTotal;
     const tipoMovimiento = isLiquidacion ? 'Liquidación' : 'Abono';
@@ -748,18 +871,19 @@ export const addAbono = async (req, res) => {
 
     const tx = await Transaction.create({
       source: 'PASTELERIA',
-      paymentMethod: dbMethod, 
-      amount: parseFloat(monto),
+      paymentMethod: dbMethod,
+      amount: montoNum,
       description: `${tipoMovimiento} Pedido: ${pedido.cliente} ${pedido.id}`,
       referenceId: pedido.id,
       createdBy: userId,
-      createdAt: localNow 
+      shiftId: activeShift.id,
+      createdAt: localNow
     });
 
     const nuevoAbono = {
-      id: tx.id, 
+      id: tx.id,
       fecha: localNow.toISOString(),
-      monto: parseFloat(monto),
+      monto: montoNum,
       metodo: dbMethod === 'TRANSFER' ? 'transferencia' : dbMethod === 'CARD' ? 'tarjeta' : 'efectivo'
     };
 
@@ -767,11 +891,18 @@ export const addAbono = async (req, res) => {
     await pedido.save();
 
     emitPasteleriaUpdate('abono', pedido);
+    emitCashUpdated('pasteleria_abono', { transactionId: tx.id, shiftId: activeShift.id });
 
     res.json({ data: pedido });
   } catch (error) {
-    console.error("Error al registrar abono:", error);
-    res.status(500).json({ message: "Error al registrar el abono" });
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
+    console.error('Error al registrar abono:', error);
+    res.status(500).json({ message: 'Error al registrar el abono' });
   }
 };
 
@@ -780,39 +911,64 @@ export const addAbono = async (req, res) => {
 // ==========================================
 
 export const updateEstado = async (req, res) => {
+  const t = await sequelize.transaction();
   try {
     const { id } = req.params;
     const { estado, motivoCancelacion, cancelReason } = req.body;
+    const userId = req.user?.id || req.userId || req.usuario?.id || null;
 
-    const pedido = await PasteleriaOrder.findByPk(id);
+    const pedido = await PasteleriaOrder.findByPk(id, { transaction: t });
     if (!pedido) {
-      return res.status(404).json({ message: "Pedido no encontrado" });
+      await t.rollback();
+      return res.status(404).json({ message: 'Pedido no encontrado' });
+    }
+
+    let cashChanged = false;
+
+    if (estado === 'cancelado') {
+      cashChanged = await handlePasteleriaCancellationTransactions(pedido, userId, t);
+    } else if (estado === 'pendiente') {
+      const cancelledTxs = await Transaction.findAll({
+        where: { referenceId: pedido.id, source: 'PASTELERIA', status: 'CANCELLED' },
+        include: [{ model: CashShift, as: 'shift', attributes: ['id', 'status'], required: false }],
+        transaction: t
+      });
+      const restorableIds = cancelledTxs
+        .filter((tx) => !tx.shift || tx.shift.status !== 'CLOSED')
+        .map((tx) => tx.id);
+
+      if (restorableIds.length > 0) {
+        await Transaction.update(
+          { status: 'ACTIVE', cancelledBy: null, cancelledAt: null },
+          { where: { id: { [Op.in]: restorableIds } }, transaction: t }
+        );
+        cashChanged = true;
+      }
     }
 
     pedido.estado = estado;
     if (motivoCancelacion || cancelReason) {
       pedido.motivoCancelacion = motivoCancelacion || cancelReason;
     }
-    await pedido.save();
+    await pedido.save({ transaction: t });
 
-    if (estado === 'cancelado') {
-      await Transaction.update(
-        { status: 'CANCELLED' },
-        { where: { referenceId: pedido.id, source: 'PASTELERIA', status: 'ACTIVE' } }
-      );
-    } else if (estado === 'pendiente') {
-      await Transaction.update(
-        { status: 'ACTIVE' },
-        { where: { referenceId: pedido.id, source: 'PASTELERIA', status: 'CANCELLED' } }
-      );
-    }
-
+    await t.commit();
     emitPasteleriaUpdate('status', pedido);
+    if (cashChanged) {
+      emitCashUpdated('pasteleria_status_change', { pedidoId: pedido.id, estado });
+    }
 
     res.json({ data: pedido });
   } catch (error) {
-    console.error("Error al actualizar estado:", error);
-    res.status(500).json({ message: "Error al actualizar el estado del pedido", error: error.message });
+    await t.rollback();
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
+    console.error('Error al actualizar estado:', error);
+    res.status(500).json({ message: 'Error al actualizar el estado del pedido', error: error.message });
   }
 };
 
@@ -859,7 +1015,6 @@ export const cobrarYEntregarPedido = async (req, res) => {
       return res.status(400).json({ message: 'Este pedido ya fue entregado.' });
     }
 
-    // Permitir actualizar nombre/teléfono al vuelo (ideal para ventas de vitrina)
     if (cliente && String(cliente).trim()) {
       pedido.cliente = String(cliente).trim();
     }
@@ -873,8 +1028,11 @@ export const cobrarYEntregarPedido = async (req, res) => {
     const restante = Number(Math.max(0, costoTotal - totalPagado).toFixed(2));
 
     const localNow = new Date();
+    let activeShift = null;
 
     if (restante > 0.009) {
+      activeShift = await requireActiveShift({ transaction: t });
+
       const metodoReal = metodo || metodoPago || 'efectivo';
       const metodoSafe = String(metodoReal).toLowerCase();
 
@@ -893,6 +1051,7 @@ export const cobrarYEntregarPedido = async (req, res) => {
         description: `${etiquetaMovimiento} Pedido: ${pedido.cliente} ${pedido.id}`,
         referenceId: pedido.id,
         createdBy: userId,
+        shiftId: activeShift.id,
         createdAt: localNow,
       }, { transaction: t });
 
@@ -911,6 +1070,9 @@ export const cobrarYEntregarPedido = async (req, res) => {
 
     await t.commit();
     emitPasteleriaUpdate('delivered', pedido);
+    if (activeShift) {
+      emitCashUpdated('pasteleria_cobrar_entregar', { pedidoId: pedido.id, shiftId: activeShift.id });
+    }
 
     res.json({
       message: restante > 0.009
@@ -921,6 +1083,12 @@ export const cobrarYEntregarPedido = async (req, res) => {
     });
   } catch (error) {
     await t.rollback();
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
     console.error('🔥 Error en cobrarYEntregarPedido:', error);
     res.status(500).json({ message: 'Error al cobrar y entregar el pedido', details: error.message });
   }
@@ -939,28 +1107,29 @@ export const cancelarPedido = async (req, res) => {
       return res.status(404).json({ message: 'Pedido no encontrado' });
     }
 
+    const cashChanged = await handlePasteleriaCancellationTransactions(pedido, userId, t);
+
     pedido.estado = 'cancelado';
     if (motivoCancelacion || cancelReason) {
       pedido.motivoCancelacion = motivoCancelacion || cancelReason;
     }
     await pedido.save({ transaction: t });
 
-    const localNow = new Date();
-
-    await Transaction.update(
-      { status: 'CANCELLED', cancelledBy: userId, cancelledAt: localNow },
-      { 
-        where: { referenceId: pedido.id, source: 'PASTELERIA', status: 'ACTIVE' },
-        transaction: t 
-      }
-    );
-
     await t.commit();
     emitPasteleriaUpdate('cancelled', pedido);
+    if (cashChanged) {
+      emitCashUpdated('pasteleria_cancelled', { pedidoId: pedido.id });
+    }
 
-    res.json({ message: 'Pedido cancelado y dinero descontado de caja correctamente', data: pedido });
+    res.json({ message: 'Pedido cancelado y dinero ajustado en caja correctamente', data: pedido });
   } catch (error) {
     await t.rollback();
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
     console.error('Error al cancelar pedido de pastelería:', error);
     res.status(500).json({ message: 'Error interno al cancelar el pedido' });
   }
@@ -1109,7 +1278,7 @@ export const sharePedidoTicket = async (req, res) => {
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800;900&display=swap');
         body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; margin: 0; padding: 0; }
         #ticket-barcode { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; image-rendering: pixelated; }
-        @media print { .no-print { display: none !important; } }
+        @media print { .no-print, .hide-in-pdf { display: none !important; } }
       </style>
     </head>
     <body class="text-slate-800 antialiased flex flex-col items-center justify-start min-h-screen pt-8 px-2 sm:px-6 select-none bg-slate-50">
@@ -1208,7 +1377,7 @@ export const sharePedidoTicket = async (req, res) => {
             </div>
 
             ${deuda > 0 ? `
-              <div class="bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl my-6 text-center">
+              <div class="hide-in-pdf no-print bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl my-6 text-center">
                 <p class="text-[10px] font-black text-emerald-700 uppercase tracking-widest mb-1.5">Pago por Transferencia</p>
                 <p class="text-[11px] text-slate-600 font-medium leading-relaxed mb-3">
                   Consulta nuestras cuentas, copia la CLABE en 1 toque y envíanos tu comprobante.
@@ -1238,7 +1407,7 @@ export const sharePedidoTicket = async (req, res) => {
               <p class="text-[11px] text-slate-600 font-medium leading-relaxed">
                 Segunda Calle Ote. Nte., Nuevo Mexico,<br>30540 Pijijiapan, Chis.
               </p>
-              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline no-print">
+              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="hide-in-pdf inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline no-print">
                 📍 Ver en Google Maps
               </a>
             </div>
@@ -1309,7 +1478,10 @@ export const sharePedidoTicket = async (req, res) => {
               useCORS: true, 
               backgroundColor: '#ffffff',
               scrollY: 0,
-              scrollX: 0
+              scrollX: 0,
+              onclone: (clonedDoc) => {
+                clonedDoc.querySelectorAll('.hide-in-pdf').forEach((el) => el.remove());
+              }
             });
 
             const imgData = canvas.toDataURL('image/png');

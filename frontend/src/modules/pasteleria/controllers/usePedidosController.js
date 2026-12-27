@@ -559,7 +559,7 @@ export const usePedidosController = () => {
       }
     } catch (error) {
       console.error("Error guardando pedido:", error);
-      toast.error('No se pudo guardar el pedido en la base de datos');
+      toast.error(error?.response?.data?.message || 'No se pudo guardar el pedido en la base de datos');
     } finally {
       setIsSubmitting(false);
     }
@@ -616,7 +616,7 @@ export const usePedidosController = () => {
 
     } catch (error) {
       console.error("Error al registrar abono:", error);
-      toast.error('No se pudo guardar el pago');
+      toast.error(error?.response?.data?.message || 'No se pudo guardar el pago');
     } finally {
       setIsSubmitting(false);
     }

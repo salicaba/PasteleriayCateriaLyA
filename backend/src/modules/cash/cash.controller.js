@@ -9,6 +9,7 @@ import PasteleriaOrder from '../pasteleria/PasteleriaOrder.model.js';
 import User from '../users/User.model.js';
 import { getIO } from '../../config/socket.js';
 import { Op, fn, col, where } from 'sequelize';
+import CashShift from './CashShift.model.js';
 
 // =========================================================================
 // 🌐 UTILIDAD: FECHA LOCAL ESTRICTA (CHIAPAS / CDMX)
@@ -28,7 +29,7 @@ const emitSocketSafe = (event, payload) => {
 
 export const getTransactions = async (req, res) => {
   try {
-    const { date, startDate, endDate, type, source, referenceId } = req.query;
+    const { date, startDate, endDate, type, source, referenceId, shiftId } = req.query;
     let whereClause = {};
 
     const cleanRef = referenceId
@@ -65,7 +66,7 @@ export const getTransactions = async (req, res) => {
       const start = new Date(`${date}T00:00:00.000-06:00`);
       const end = new Date(`${date}T23:59:59.999-06:00`);
       whereClause.createdAt = { [Op.between]: [start, end] };
-    } else {
+    } else if (!shiftId) {
       const localNow = getLocalNow();
       const todayStr = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
       const start = new Date(`${todayStr}T00:00:00.000-06:00`);
@@ -78,6 +79,10 @@ export const getTransactions = async (req, res) => {
 
     if (source) {
       whereClause.source = source;
+    }
+
+    if (shiftId) {
+      whereClause.shiftId = shiftId;
     }
 
     const transactions = await Transaction.findAll({
@@ -218,6 +223,21 @@ export const cancelTransaction = async (req, res) => {
     if (!tx) return res.status(404).json({ message: 'Transacción no encontrada' });
     if (tx.status === 'CANCELLED') return res.status(400).json({ message: 'El movimiento ya está anulado' });
 
+    if (tx.shiftId) {
+      const shift = await CashShift.findByPk(tx.shiftId);
+      if (shift && shift.status === 'CLOSED') {
+        return res.status(409).json({
+          message: `No puedes modificar este movimiento porque pertenece al corte cerrado ${shift.folio}.`
+        });
+      }
+      if (shift && shift.status === 'CLOSING') {
+        return res.status(409).json({
+          code: 'SHIFT_CLOSING_IN_PROGRESS',
+          message: `No puedes modificar este movimiento mientras el turno ${shift.folio} está en proceso de corte.`
+        });
+      }
+    }
+
     let updatedPedido = null;
 
     if (tx.source === 'CAFETERIA') {
@@ -274,6 +294,21 @@ export const restoreTransaction = async (req, res) => {
 
     if (!tx) return res.status(404).json({ message: 'Transacción no encontrada' });
     if (tx.status === 'ACTIVE') return res.status(400).json({ message: 'El movimiento ya está activo' });
+
+    if (tx.shiftId) {
+      const shift = await CashShift.findByPk(tx.shiftId);
+      if (shift && shift.status === 'CLOSED') {
+        return res.status(409).json({
+          message: `No puedes modificar este movimiento porque pertenece al corte cerrado ${shift.folio}.`
+        });
+      }
+      if (shift && shift.status === 'CLOSING') {
+        return res.status(409).json({
+          code: 'SHIFT_CLOSING_IN_PROGRESS',
+          message: `No puedes modificar este movimiento mientras el turno ${shift.folio} está en proceso de corte.`
+        });
+      }
+    }
 
     let updatedPedido = null;
 

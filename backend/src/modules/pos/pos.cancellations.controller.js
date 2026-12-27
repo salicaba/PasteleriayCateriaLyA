@@ -1,112 +1,156 @@
 // backend/src/modules/pos/pos.cancellations.controller.js
 import { Op } from 'sequelize';
-import { getIO } from '../../config/socket.js'; 
+import { getIO } from '../../config/socket.js';
 import Order from './Order.model.js';
 import OrderItem from './OrderItem.model.js';
 import Product from '../menu/Product.model.js';
 import Table from './Table.model.js';
 import Transaction from '../cash/Transaction.model.js';
+import CashShift from '../cash/CashShift.model.js';
+import { requireActiveShift } from '../cash/shift.service.js';
 
-// =====================================================================
-// 🧠 HELPER: LIMPIEZA EXTREMA DE NOMBRES DE CUENTA (Fix Teléfonos)
-// =====================================================================
 const getCleanAccountName = (str) => {
   if (!str) return 'General';
   let clean = String(str);
-  
+
   if (clean.includes(' | ')) clean = clean.split(' | ')[0];
   if (clean.includes(' - ')) {
-      const parts = clean.split(' - ');
-      clean = parts.slice(0, -1).join(' ');
+    const parts = clean.split(' - ');
+    clean = parts.slice(0, -1).join(' ');
   }
-  
+
   clean = clean.replace(/\d+/g, '').trim();
-  
+
   return clean || 'General';
 };
 
-// =====================================================================
-// 🔥 NUEVO HELPER: DETECCIÓN BLINDADA CONTRA TILDES Y MAYÚSCULAS
-// =====================================================================
 const getOrigenProducto = (departamento) => {
   if (!departamento) return 'CAFETERIA';
-  const deptoNormalizado = String(departamento).toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const deptoNormalizado = String(departamento).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (deptoNormalizado.includes('PASTELERIA')) return 'PASTELERIA';
   return 'CAFETERIA';
 };
 
-// =====================================================================
-// 🔥 FUNCIÓN MAESTRA: MODIFICAR TRANSACCIÓN (Precisión Láser Corregida)
-// =====================================================================
-const modificarTransaccionOriginal = async (orderId, monto, tipoOperacion, detalle, userId = null, cuentaName = null, baseDateForDb, sourceToMatch = null) => {
-  let whereClause = { referenceId: orderId, type: 'INCOME' };
-  
-  let txs = await Transaction.findAll({
-      where: whereClause,
-      order: [['createdAt', 'DESC']]
+const findTargetIncomeTransactions = async (orderId, cuentaName = null, sourceToMatch = null) => {
+  const txs = await Transaction.findAll({
+    where: { referenceId: orderId, type: 'INCOME' },
+    include: [{ model: CashShift, as: 'shift', attributes: ['id', 'folio', 'status'], required: false }],
+    order: [['createdAt', 'DESC']]
   });
 
-  let targetTxs = txs;
-  
   if (sourceToMatch) {
-      const sourceFiltered = txs.filter(tx => tx.source === sourceToMatch);
-      if (sourceFiltered.length > 0) {
-          targetTxs = sourceFiltered;
-      }
+    const sourceFiltered = txs.filter(tx => tx.source === sourceToMatch);
+    if (sourceFiltered.length > 0) return sourceFiltered;
   } else if (cuentaName) {
     const cleanTarget = getCleanAccountName(cuentaName);
-    const filteredTxs = txs.filter(tx => 
+    const filteredTxs = txs.filter(tx =>
       tx.description && tx.description.includes(`Cuenta: ${cleanTarget}`)
     );
-    if (filteredTxs.length > 0) {
-       targetTxs = filteredTxs; 
-    }
+    if (filteredTxs.length > 0) return filteredTxs;
   }
 
+  return txs;
+};
+
+/**
+ * Si la transacción original pertenece a un turno ya CERRADO, valida que haya turno abierto
+ * ANTES de modificar ítems u órdenes.
+ */
+const ensureOpenShiftIfClosedTx = async (orderId, cuentaName = null, sourceToMatch = null) => {
+  const targetTxs = await findTargetIncomeTransactions(orderId, cuentaName, sourceToMatch);
+  const touchesClosedShift = targetTxs.some(tx => tx.shift && tx.shift.status === 'CLOSED');
+  if (touchesClosedShift) {
+    return requireActiveShift();
+  }
+  return null;
+};
+
+const modificarTransaccionOriginal = async (
+  orderId,
+  monto,
+  tipoOperacion,
+  detalle,
+  userId = null,
+  cuentaName = null,
+  baseDateForDb,
+  sourceToMatch = null,
+  activeShiftForClosedRefund = null
+) => {
+  const targetTxs = await findTargetIncomeTransactions(orderId, cuentaName, sourceToMatch);
   let remainingMonto = monto;
 
-  for (let tx of targetTxs) {
-      if (remainingMonto <= 0) break;
+  for (const tx of targetTxs) {
+    if (remainingMonto <= 0) break;
 
-      let nuevoMonto = Number(tx.amount);
-      let appliedAmount = 0;
+    let nuevoMonto = Number(tx.amount);
+    let appliedAmount = 0;
 
+    // 🔥 BLINDAJE DE INMUTABILIDAD: Si el cobro pertenece a un corte CERRADO,
+    // no alteramos la transacción vieja; creamos un reembolso en el turno activo actual.
+    if (tx.shift && tx.shift.status === 'CLOSED') {
       if (tipoOperacion === 'restar') {
-          appliedAmount = Math.min(nuevoMonto, remainingMonto);
-          nuevoMonto -= appliedAmount;
-          remainingMonto -= appliedAmount;
-          tx.description += ` | 📉 -$${appliedAmount.toFixed(2)} (Anulado: ${detalle})`;
-      } else if (tipoOperacion === 'sumar') {
-          appliedAmount = remainingMonto;
-          nuevoMonto += appliedAmount;
-          remainingMonto -= appliedAmount;
-          tx.description += ` | 📈 +$${appliedAmount.toFixed(2)} (Restaurado: ${detalle})`;
+        appliedAmount = Math.min(nuevoMonto, remainingMonto);
+        if (appliedAmount <= 0) continue;
+        remainingMonto -= appliedAmount;
+
+        const shiftToUse = activeShiftForClosedRefund || await requireActiveShift();
+        const folioDev = `DEV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+
+        await Transaction.create({
+          folio: folioDev,
+          type: 'EXPENSE',
+          source: tx.source,
+          expenseCategory: 'REFUND',
+          paymentMethod: tx.paymentMethod || 'CASH',
+          amount: Number(appliedAmount.toFixed(2)),
+          description: `Devolución por cancelación (${detalle}) [Corte cerrado: ${tx.shift.folio}]`,
+          referenceId: orderId,
+          shiftId: shiftToUse.id,
+          createdBy: userId,
+          createdAt: baseDateForDb
+        });
       }
+      continue;
+    }
 
-      if (nuevoMonto <= 0.01) nuevoMonto = 0;
+    if (tipoOperacion === 'restar') {
+      appliedAmount = Math.min(nuevoMonto, remainingMonto);
+      nuevoMonto -= appliedAmount;
+      remainingMonto -= appliedAmount;
+      tx.description += ` | 📉 -$${appliedAmount.toFixed(2)} (Anulado: ${detalle})`;
+    } else if (tipoOperacion === 'sumar') {
+      appliedAmount = remainingMonto;
+      nuevoMonto += appliedAmount;
+      remainingMonto -= appliedAmount;
+      tx.description += ` | 📈 +$${appliedAmount.toFixed(2)} (Restaurado: ${detalle})`;
+    }
 
-      let newStatus = tx.status;
-      let cancelledAt = tx.cancelledAt;
-      let cancelledBy = tx.cancelledBy;
+    if (nuevoMonto <= 0.01) nuevoMonto = 0;
 
-      if (nuevoMonto === 0 && tx.status !== 'CANCELLED') {
-          newStatus = 'CANCELLED';
-          cancelledAt = baseDateForDb;
-          cancelledBy = userId;
-      } else if (nuevoMonto > 0 && tx.status === 'CANCELLED') {
-          newStatus = 'ACTIVE';
-          cancelledAt = null;
-          cancelledBy = null;
-      }
+    let newStatus = tx.status;
+    let cancelledAt = tx.cancelledAt;
+    let cancelledBy = tx.cancelledBy;
 
-      await tx.update({
-          amount: nuevoMonto,
-          description: tx.description,
-          status: newStatus,
-          cancelledAt,
-          cancelledBy
-      });
+    if (nuevoMonto === 0 && tx.status !== 'CANCELLED') {
+      newStatus = 'CANCELLED';
+      cancelledAt = baseDateForDb;
+      cancelledBy = userId;
+    } else if (nuevoMonto > 0 && tx.status === 'CANCELLED') {
+      newStatus = 'ACTIVE';
+      cancelledAt = null;
+      cancelledBy = null;
+    }
+
+    await tx.update({
+      amount: nuevoMonto,
+      description: tx.description,
+      status: newStatus,
+      cancelledAt,
+      cancelledBy
+    });
   }
+
+  getIO().emit('cash:updated', { action: 'pos_cancellation', orderId });
   return true;
 };
 
@@ -116,14 +160,14 @@ const modificarTransaccionOriginal = async (orderId, monto, tipoOperacion, detal
 export const cancelOrderItem = async (req, res) => {
   try {
     const { id, itemId } = req.params;
-    const { cancelReason, cancelQty } = req.body; 
-    const userId = req.user?.id; 
+    const { cancelReason, cancelQty } = req.body;
+    const userId = req.user?.id;
 
-    const item = await OrderItem.findOne({ 
-      where: { id: itemId, orderId: id }, 
-      include: [{ model: Product, as: 'product' }] 
+    const item = await OrderItem.findOne({
+      where: { id: itemId, orderId: id },
+      include: [{ model: Product, as: 'product' }]
     });
-    
+
     if (!item) return res.status(404).json({ message: 'Producto no encontrado' });
 
     const order = await Order.findByPk(id, {
@@ -133,19 +177,34 @@ export const cancelOrderItem = async (req, res) => {
     const qtyToCancel = (cancelQty && cancelQty < item.quantity) ? parseInt(cancelQty, 10) : item.quantity;
     const isPartial = qtyToCancel < item.quantity;
 
-    let unitPrice = Number(item.subtotal) / item.quantity;
+    const unitPrice = Number(item.subtotal) / item.quantity;
     let refundAmount = unitPrice * qtyToCancel;
     if (refundAmount < 0) refundAmount = 0;
 
-    let wasPaid = order.status === 'PAID' || (order.paidAccounts && order.paidAccounts.includes(item.cuenta));
+    const wasPaid = order.status === 'PAID' || (order.paidAccounts && order.paidAccounts.includes(item.cuenta));
+    const origen = getOrigenProducto(item.product?.departamento);
+
+    // Pre-validación de turno abierto ANTES de modificar la orden si el pago fue en un corte cerrado
+    let activeShiftForClosedRefund = null;
+    if (wasPaid && refundAmount > 0) {
+      activeShiftForClosedRefund = await ensureOpenShiftIfClosedTx(order.id, item.cuenta, origen);
+    }
 
     const dbNow = new Date();
 
     if (wasPaid && refundAmount > 0) {
       const nombreProducto = item.product?.name || item.nombre || 'Producto';
-      const origen = getOrigenProducto(item.product?.departamento);
-      
-      await modificarTransaccionOriginal(order.id, refundAmount, 'restar', `${qtyToCancel}x ${nombreProducto}`, userId, item.cuenta, dbNow, origen);
+      await modificarTransaccionOriginal(
+        order.id,
+        refundAmount,
+        'restar',
+        `${qtyToCancel}x ${nombreProducto}`,
+        userId,
+        item.cuenta,
+        dbNow,
+        origen,
+        activeShiftForClosedRefund
+      );
     }
 
     let notesArray = [];
@@ -153,49 +212,48 @@ export const cancelOrderItem = async (req, res) => {
     if (!Array.isArray(notesArray)) notesArray = [notesArray];
 
     if (isPartial) {
-        const cancelledNotes = notesArray.slice(0, qtyToCancel);
-        const remainingNotes = notesArray.slice(qtyToCancel);
+      const cancelledNotes = notesArray.slice(0, qtyToCancel);
+      const remainingNotes = notesArray.slice(qtyToCancel);
 
-        await OrderItem.create({
-            orderId: item.orderId,
-            productId: item.productId,
-            quantity: qtyToCancel,
-            subtotal: refundAmount, 
-            cuenta: item.cuenta,
-            isTakeaway: item.isTakeaway,
-            notes: JSON.stringify(cancelledNotes),
-            kitchenStatus: item.kitchenStatus,
-            status: 'CANCELLED',
-            cancelledAt: dbNow,
-            cancelReason: cancelReason || `Cancelación parcial desde POS`,
-            cancelledBy: userId
-        });
+      await OrderItem.create({
+        orderId: item.orderId,
+        productId: item.productId,
+        quantity: qtyToCancel,
+        subtotal: refundAmount,
+        cuenta: item.cuenta,
+        isTakeaway: item.isTakeaway,
+        notes: JSON.stringify(cancelledNotes),
+        kitchenStatus: item.kitchenStatus,
+        status: 'CANCELLED',
+        cancelledAt: dbNow,
+        cancelReason: cancelReason || 'Cancelación parcial desde POS',
+        cancelledBy: userId
+      });
 
-        await item.update({
-            quantity: item.quantity - qtyToCancel,
-            subtotal: Math.max(0, Number(item.subtotal) - refundAmount), 
-            notes: JSON.stringify(remainingNotes)
-        });
+      await item.update({
+        quantity: item.quantity - qtyToCancel,
+        subtotal: Math.max(0, Number(item.subtotal) - refundAmount),
+        notes: JSON.stringify(remainingNotes)
+      });
     } else {
-        await item.update({
-          status: 'CANCELLED',
-          cancelledAt: dbNow,
-          cancelReason: cancelReason || `Cancelado desde POS`,
-          cancelledBy: userId
-        });
+      await item.update({
+        status: 'CANCELLED',
+        cancelledAt: dbNow,
+        cancelReason: cancelReason || 'Cancelado desde POS',
+        cancelledBy: userId
+      });
     }
 
-    getIO().emit('orderItemCancelled', { 
-        orderId: id, 
-        itemId: item.id, 
-        productId: item.productId, 
-        cancelQty: qtyToCancel 
+    getIO().emit('orderItemCancelled', {
+      orderId: id,
+      itemId: item.id,
+      productId: item.productId,
+      cancelQty: qtyToCancel
     });
 
     const newTotal = await OrderItem.sum('subtotal', { where: { orderId: id, status: 'ACTIVE' } }) || 0;
     const activeItems = await OrderItem.count({ where: { orderId: id, status: 'ACTIVE' } });
 
-    // 🔥 Si esta cuenta se quedó sin ítems activos y estaba marcada como pagada, la retiramos de paidAccounts
     const activeItemsInCuenta = await OrderItem.count({
       where: { orderId: id, cuenta: item.cuenta, status: 'ACTIVE' }
     });
@@ -203,30 +261,30 @@ export const cancelOrderItem = async (req, res) => {
     if (updatedPaidAccounts && activeItemsInCuenta === 0 && updatedPaidAccounts.includes(item.cuenta)) {
       updatedPaidAccounts = updatedPaidAccounts.filter(acc => acc !== item.cuenta);
     }
-    
+
     if (activeItems === 0 && order.status !== 'CLOSED') {
       const numeroMesa = order.table ? order.table.numero || order.table.number : 'Sin Mesa/Llevar';
-      const nombreCuenta = item.cuenta || 'Cuenta General'; 
-      
+      const nombreCuenta = item.cuenta || 'Cuenta General';
+
       let motivoMecanismoSeguridad = `Cancelación de cuenta: ${nombreCuenta} (Mesa #${numeroMesa}) - Se vaciaron los productos automáticamente`;
 
       if (order.ticketId && order.ticketId.toUpperCase().includes('MOSTRADOR')) {
-        motivoMecanismoSeguridad = `Se vaciaron los productos automáticamente`;
+        motivoMecanismoSeguridad = 'Se vaciaron los productos automáticamente';
       }
 
-      const cancelOrderPayload = { 
-        status: 'CANCELLED', 
-        totalAmount: 0, 
+      const cancelOrderPayload = {
+        status: 'CANCELLED',
+        totalAmount: 0,
         cancelledAt: dbNow,
-        cancelReason: motivoMecanismoSeguridad, 
-        cancelledBy: userId 
+        cancelReason: motivoMecanismoSeguridad,
+        cancelledBy: userId
       };
       if (Array.isArray(order.paidAccounts)) {
         cancelOrderPayload.paidAccounts = [];
       }
 
       await order.update(cancelOrderPayload);
-      
+
       getIO().emit('orderCancelled', { orderId: id, tableId: order.tableId });
 
       if (order.tableId) {
@@ -248,9 +306,15 @@ export const cancelOrderItem = async (req, res) => {
       include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }]
     });
 
-    getIO().emit('pos:update'); 
+    getIO().emit('pos:update');
     res.json({ message: 'Producto cancelado correctamente', wasRefunded: wasPaid, orderItems: allItems });
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
     console.error('Error en cancelOrderItem:', error);
     res.status(500).json({ message: 'Error al cancelar producto' });
   }
@@ -265,54 +329,72 @@ export const cancelOrder = async (req, res) => {
     const { cancelReason } = req.body;
     const userId = req.user?.id;
 
-    const order = await Order.findByPk(id, { 
+    const order = await Order.findByPk(id, {
       include: [
-        { 
-          model: OrderItem, 
+        {
+          model: OrderItem,
           as: 'items',
-          include: [{ model: Product, as: 'product' }] 
+          include: [{ model: Product, as: 'product' }]
         },
-        { model: Table, as: 'table' } 
-      ] 
+        { model: Table, as: 'table' }
+      ]
     });
-    
+
     if (!order) return res.status(404).json({ message: 'Orden no encontrada' });
     if (order.status === 'CLOSED') return res.status(400).json({ message: 'No se puede cancelar una orden cerrada definitivamente' });
 
     const cuentasActivas = order.items.filter(i => i.status === 'ACTIVE').map(i => i.cuenta || 'Cuenta General');
     const uniqueCuentas = [...new Set(cuentasActivas)];
     const nombresCuentas = uniqueCuentas.length > 0 ? uniqueCuentas.join(', ') : 'Cuenta General';
-    
+
     const numeroMesa = order.table ? order.table.numero || order.table.number : 'Sin Mesa/Llevar';
-    
-    let textoPapelera = order.table 
-        ? `Mesa Completa #${numeroMesa} (Cuentas: ${nombresCuentas})`
-        : `Pedido para Llevar (Cuentas: ${nombresCuentas})`;
-        
+
+    let textoPapelera = order.table
+      ? `Mesa Completa #${numeroMesa} (Cuentas: ${nombresCuentas})`
+      : `Pedido para Llevar (Cuentas: ${nombresCuentas})`;
+
     if (order.ticketId && order.ticketId.toUpperCase().includes('MOSTRADOR')) {
-      textoPapelera = `Mostrador Express`;
+      textoPapelera = 'Mostrador Express';
     }
-    
-    const motivoFinal = cancelReason 
-      ? `Cancelación de ${textoPapelera} - Motivo: ${cancelReason}` 
+
+    const motivoFinal = cancelReason
+      ? `Cancelación de ${textoPapelera} - Motivo: ${cancelReason}`
       : `Cancelación de ${textoPapelera}`;
 
-    let totalRefundByAccount = {};
+    // Calcular primero los reembolsos necesarios antes de tocar la BD
+    const totalRefundByAccount = {};
+    for (const item of order.items) {
+      if (item.status === 'ACTIVE') {
+        const wasPaid = order.status === 'PAID' || (order.paidAccounts && order.paidAccounts.includes(item.cuenta));
+        if (wasPaid) {
+          const origen = getOrigenProducto(item.product?.departamento);
+          const key = `${item.cuenta}||${origen}`;
+          totalRefundByAccount[key] = (totalRefundByAccount[key] || 0) + Number(item.subtotal);
+        }
+      }
+    }
+
+    // Pre-validación de turno abierto si algún cobro pertenece a un corte cerrado
+    let activeShiftForClosedRefund = null;
+    for (const [key, amount] of Object.entries(totalRefundByAccount)) {
+      if (amount > 0) {
+        const [cuentaName, origen] = key.split('||');
+        const shiftFound = await ensureOpenShiftIfClosedTx(order.id, cuentaName, origen);
+        if (shiftFound) {
+          activeShiftForClosedRefund = shiftFound;
+          break;
+        }
+      }
+    }
+
     const dbNow = new Date();
 
     for (const item of order.items) {
       if (item.status === 'ACTIVE') {
-        let wasPaid = order.status === 'PAID' || (order.paidAccounts && order.paidAccounts.includes(item.cuenta));
-        if (wasPaid) {
-           const origen = getOrigenProducto(item.product?.departamento);
-           const key = `${item.cuenta}||${origen}`;
-           totalRefundByAccount[key] = (totalRefundByAccount[key] || 0) + Number(item.subtotal);
-        }
-
         await item.update({
           status: 'CANCELLED',
           cancelledAt: dbNow,
-          cancelReason: motivoFinal, 
+          cancelReason: motivoFinal,
           cancelledBy: userId
         });
       }
@@ -321,17 +403,27 @@ export const cancelOrder = async (req, res) => {
     getIO().emit('orderCancelled', { orderId: id, tableId: order.tableId });
 
     for (const [key, amount] of Object.entries(totalRefundByAccount)) {
-       if (amount > 0) {
-          const [cuentaName, origen] = key.split('||');
-          await modificarTransaccionOriginal(order.id, amount, 'restar', `Cancelación Mesa`, userId, cuentaName, dbNow, origen);
-       }
+      if (amount > 0) {
+        const [cuentaName, origen] = key.split('||');
+        await modificarTransaccionOriginal(
+          order.id,
+          amount,
+          'restar',
+          'Cancelación Mesa',
+          userId,
+          cuentaName,
+          dbNow,
+          origen,
+          activeShiftForClosedRefund
+        );
+      }
     }
 
     await order.update({
       status: 'CANCELLED',
       totalAmount: 0,
       cancelledAt: dbNow,
-      cancelReason: motivoFinal, 
+      cancelReason: motivoFinal,
       cancelledBy: userId
     });
 
@@ -344,9 +436,15 @@ export const cancelOrder = async (req, res) => {
       }
     }
 
-    getIO().emit('pos:update'); 
-    res.json({ message: `La cuenta fue cancelada correctamente` });
+    getIO().emit('pos:update');
+    res.json({ message: 'La cuenta fue cancelada correctamente' });
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined
+      });
+    }
     console.error('Error en cancelOrder:', error);
     res.status(500).json({ message: 'Error al cancelar la cuenta' });
   }
@@ -405,7 +503,6 @@ export const getDailySummary = async (req, res) => {
       order: [['createdAt', 'DESC']]
     });
 
-    // 🔥 ESTÁNDAR POS: Contamos unidades reales de productos cancelados (sin sumar las cuentas contenedoras)
     const totalCancelledUnits = cancelledItems.reduce(
       (sum, item) => sum + (Number(item.quantity) || 1),
       0

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef } from 'react';
 // 🔥 Agregamos Shield, AlertTriangle, AlertCircle y CheckCircle2 para notificaciones Premium Neo-Bento
 import { LayoutGrid, ChefHat, Cake, Menu, PieChart, BookOpenCheck, Clock, LogOut, QrCode, Coffee, ChevronDown, Calendar, ShoppingBasket, Settings, Palette, Landmark, Printer, Users, Tags, Wallet, Package, ClipboardCheck, Briefcase, Loader2, Download, RefreshCw, Shield, AlertTriangle, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Toaster, toast } from 'react-hot-toast'; 
+import { Toaster, toast } from 'react-hot-toast';
 import { useTheme } from './hooks/useTheme';
 import { usePWA } from './hooks/usePWA';
 import { useUiSize } from './hooks/useUiSize';
@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import client from './api/client'; // 🔥 IMPORTANTE: Instancia de Axios para conectar con el backend
 
 // 🔥 IMPORTACIÓN DEL SOCKET PARA EL KILL-SWITCH Y MONITOREO
-import { socket } from './api/socket'; 
+import { socket } from './api/socket';
 
 // 🎨 Decoraciones ambientales adaptativas (Sidebar + Fondo global derecho)
 import { SidebarArtwork, WorkspaceBackdrop } from './components/SystemVisuals';
@@ -22,18 +22,19 @@ import { KitchenPage } from './modules/kitchen/views/KitchenPage';
 import { LoginScreen } from './modules/auth/views/LoginScreen';
 import PasteleriaDashboard from './modules/pasteleria/views/PasteleriaDashboard';
 import PasteleriaCalendar from './modules/pasteleria/views/PasteleriaCalendar';
-import PasteleriaConfigPage from './modules/pasteleria/views/PasteleriaConfigPage'; 
+import PasteleriaConfigPage from './modules/pasteleria/views/PasteleriaConfigPage';
 import { MenuManagerPage } from './modules/admin/views/MenuManagerPage';
 import { QrControlPage } from './modules/cafeteria/views/QrControlPage';
-import { SettingsPage } from './modules/admin/views/SettingsPage'; 
+import { SettingsPage } from './modules/admin/views/SettingsPage';
 import { CashRegisterPage } from './modules/cash/views/CashRegisterPage';
-import InventoryPage from './modules/inventory/views/InventoryPage'; 
-import { InventoryReconciliationPage } from './modules/inventory/views/InventoryReconciliationPage'; 
-import { ExpensesPage } from './modules/finance/views/ExpensesPage'; 
-import { NetProfitDashboard } from './modules/finance/views/NetProfitDashboard'; 
+import { QuickOpenShiftModal } from './modules/cash/views/components/QuickOpenShiftModal';
+import InventoryPage from './modules/inventory/views/InventoryPage';
+import { InventoryReconciliationPage } from './modules/inventory/views/InventoryReconciliationPage';
+import { ExpensesPage } from './modules/finance/views/ExpensesPage';
+import { NetProfitDashboard } from './modules/finance/views/NetProfitDashboard';
 import ReportsPage from './modules/reports/views/ReportsPage';
 
-import logoLyA from './assets/logo.jpeg'; 
+import logoLyA from './assets/logo.jpeg';
 
 const getInitials = (name) => {
   if (!name) return 'US';
@@ -83,16 +84,16 @@ function App() {
       }
       const root = document.documentElement;
       if (root.classList.contains('dark')) {
-        metaThemeColor.content = '#111827'; 
+        metaThemeColor.content = '#111827';
       } else if (root.classList.contains('theme-lya')) {
-        metaThemeColor.content = '#FAF6F0'; 
+        metaThemeColor.content = '#FAF6F0';
       } else {
-        metaThemeColor.content = '#F9FAFB'; 
+        metaThemeColor.content = '#F9FAFB';
       }
     };
 
-    updateMetaColor(); 
-    
+    updateMetaColor();
+
     const observer = new MutationObserver(updateMetaColor);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
@@ -126,22 +127,49 @@ function App() {
     } catch (e) {
       return [];
     }
-  }); 
+  });
 
   const [globalScroll, setGlobalScroll] = useState(() => {
     const savedScroll = localStorage.getItem('lya_global_scroll');
-    return savedScroll ? JSON.parse(savedScroll) : false; 
+    return savedScroll ? JSON.parse(savedScroll) : false;
   });
 
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false); 
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768); 
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [currentTime, setCurrentTime] = useState(new Date());
-  
-  const { uiSize, setUiSize } = useUiSize(); 
-  
+
+  const { uiSize, setUiSize } = useUiSize();
+
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  
+
+  const [quickShiftPrompt, setQuickShiftPrompt] = useState({
+    isOpen: false,
+    message: '',
+    resolve: null,
+    reject: null,
+  });
+  const quickShiftPromptRef = useRef(quickShiftPrompt);
+
+  useEffect(() => {
+    quickShiftPromptRef.current = quickShiftPrompt;
+  }, [quickShiftPrompt]);
+
+  useEffect(() => {
+    const handleShiftRequired = (e) => {
+      const detail = e.detail || {};
+      setQuickShiftPrompt({
+        isOpen: true,
+        message: detail.message || '',
+        resolve: detail.resolve || null,
+        reject: detail.reject || null,
+      });
+    };
+
+    window.addEventListener('cash_shift_required', handleShiftRequired);
+    return () => window.removeEventListener('cash_shift_required', handleShiftRequired);
+  }, []);
+
   const { theme } = useTheme();
 
   // 🔥 Manejador Inteligente de Pantallas (Fuerza tamaño y scroll en móviles)
@@ -149,16 +177,16 @@ function App() {
     const handleResize = () => {
       const mobile = window.innerWidth < 768;
       setIsMobile(mobile);
-      
+
       if (mobile) {
         setUiSize('small');
         setGlobalScroll(true);
       } else {
-        setIsSidebarOpen(false); 
+        setIsSidebarOpen(false);
       }
     };
-    
-    handleResize(); 
+
+    handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
@@ -202,7 +230,7 @@ function App() {
   const handleLogin = (userData) => {
     const now = new Date();
     const expiresAt = now.getTime() + (24 * 60 * 60 * 1000);
-    
+
     localStorage.setItem('lya_pos_session', JSON.stringify({
       userData,
       expiresAt: expiresAt
@@ -211,10 +239,10 @@ function App() {
     // 🔥 Garantiza que la barra izquierda siempre arranque limpia, cerrada y en Caja
     localStorage.setItem('lya_active_tab', 'caja');
     localStorage.removeItem('lya_expanded_groups');
-    
+
     userRef.current = userData;
     setUser(userData);
-    setActiveTab('caja'); 
+    setActiveTab('caja');
     setExpandedGroups([]);
     setIsSidebarOpen(false);
     setShowLogoutModal(false);
@@ -228,6 +256,12 @@ function App() {
     isCleaningLogoutRef.current = true;
 
     try {
+      // Si había un modal de apertura rápida esperando respuesta, lo cerramos limpiamente
+      if (quickShiftPromptRef.current?.reject) {
+        quickShiftPromptRef.current.reject(new Error('SESSION_CLOSED'));
+      }
+      setQuickShiftPrompt({ isOpen: false, message: '', resolve: null, reject: null });
+
       // Notificamos al backend de forma limpia si hay usuario activo
       if (currentUser?.id) {
         try {
@@ -239,17 +273,17 @@ function App() {
       }
 
       localStorage.removeItem('lya_pos_session');
-      localStorage.removeItem('lya_token'); 
-      localStorage.removeItem('lya_user'); 
-      localStorage.removeItem('lya_active_tab'); 
-      localStorage.removeItem('lya_expanded_groups'); 
+      localStorage.removeItem('lya_token');
+      localStorage.removeItem('lya_user');
+      localStorage.removeItem('lya_active_tab');
+      localStorage.removeItem('lya_expanded_groups');
 
       userRef.current = null;
       setUser(null);
-      setActiveTab('caja'); 
-      setExpandedGroups([]); 
+      setActiveTab('caja');
+      setExpandedGroups([]);
       setIsSidebarOpen(false);
-      setShowLogoutModal(false); 
+      setShowLogoutModal(false);
 
       if (isKickout) {
         toast(message || "Tu acceso ha sido revocado por el Administrador.", {
@@ -286,7 +320,7 @@ function App() {
       } else {
         performCleanLogout("Sesión no encontrada", false);
       }
-    }, 10000); 
+    }, 10000);
     return () => clearInterval(interval);
   }, [user]);
 
@@ -443,7 +477,7 @@ function App() {
       const detail = e.detail || {};
       performCleanLogout(detail.message, detail.isKickout);
     };
-    
+
     const handleRbacError = (e) => {
       toast(e.detail?.message || "Acción denegada por seguridad", {
         icon: <div className="bg-amber-100 dark:bg-amber-900/30 p-1 rounded-full"><Shield className="w-5 h-5 text-amber-600 dark:text-amber-400" /></div>,
@@ -452,7 +486,7 @@ function App() {
 
     window.addEventListener('auth_error', handleAuthError);
     window.addEventListener('rbac_error', handleRbacError);
-    
+
     return () => {
       window.removeEventListener('auth_error', handleAuthError);
       window.removeEventListener('rbac_error', handleRbacError);
@@ -463,9 +497,9 @@ function App() {
     if (!user) return;
 
     const joinRoom = () => socket.emit('join_user_room', user.id);
-    
+
     joinRoom();
-    
+
     socket.on('connect', joinRoom);
 
     const handleKickout = (data) => {
@@ -522,17 +556,17 @@ function App() {
     };
   }, [user]);
 
-  const formattedTime = currentTime.toLocaleTimeString('es-MX', { 
-    hour: '2-digit', 
+  const formattedTime = currentTime.toLocaleTimeString('es-MX', {
+    hour: '2-digit',
     minute: '2-digit',
     hour12: true
   });
-  
-  const formattedDate = currentTime.toLocaleDateString('es-MX', { 
-    weekday: 'short', 
-    day: 'numeric', 
-    month: 'short', 
-    year: 'numeric' 
+
+  const formattedDate = currentTime.toLocaleDateString('es-MX', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
   });
 
   const menuConfig = [
@@ -574,10 +608,10 @@ function App() {
     {
       id: 'finanzas_group',
       label: 'Finanzas',
-      icon: PieChart, 
+      icon: PieChart,
       isGroup: true,
       children: [
-        { id: 'cuentas', label: 'Cuentas Bancarias', icon: Landmark }, 
+        { id: 'cuentas', label: 'Cuentas Bancarias', icon: Landmark },
         { id: 'egresos', label: 'Gastos Operativos', icon: Briefcase },
         { id: 'dashboard', label: 'Ganancias Netas', icon: Landmark },
       ]
@@ -588,7 +622,7 @@ function App() {
       icon: Users,
       isGroup: true,
       children: [
-        { id: 'usuarios', label: 'Accesos y Roles', icon: Shield }, 
+        { id: 'usuarios', label: 'Accesos y Roles', icon: Shield },
       ]
     },
     {
@@ -638,22 +672,22 @@ function App() {
 
   useEffect(() => {
     const adminOnlyTabs = [
-      'usuarios', 
-      'cuentas', 
-      'egresos', 
-      'dashboard', 
-      'reportes', 
-      'inventario', 
+      'usuarios',
+      'cuentas',
+      'egresos',
+      'dashboard',
+      'reportes',
+      'inventario',
       'arqueo'
     ];
-    
+
     if (user?.role === 'Empleado' && adminOnlyTabs.includes(activeTab)) {
-      setActiveTab('mesas'); 
+      setActiveTab('mesas');
     }
   }, [user, activeTab]);
 
   const toggleGroup = (groupId) => {
-    setExpandedGroups(prev => 
+    setExpandedGroups(prev =>
       prev.includes(groupId) ? prev.filter(id => id !== groupId) : [...prev, groupId]
     );
   };
@@ -690,10 +724,10 @@ function App() {
 
   return (
     <>
-      <Toaster 
+      <Toaster
         position="top-center"
         containerStyle={{
-          top: 32, 
+          top: 32,
         }}
         toastOptions={{
           duration: 4000,
@@ -717,18 +751,18 @@ function App() {
             style: {
               borderColor: theme === 'lya' ? 'rgba(212, 163, 115, 0.4)' : 'rgba(16, 185, 129, 0.4)',
             },
-            iconTheme: { 
-              primary: theme === 'lya' ? '#D4A373' : '#10b981', 
-              secondary: theme === 'dark' ? '#1f2937' : '#ffffff' 
+            iconTheme: {
+              primary: theme === 'lya' ? '#D4A373' : '#10b981',
+              secondary: theme === 'dark' ? '#1f2937' : '#ffffff'
             },
           },
           error: {
             style: {
               borderColor: 'rgba(239, 68, 68, 0.4)',
             },
-            iconTheme: { 
-              primary: '#ef4444', 
-              secondary: theme === 'dark' ? '#1f2937' : '#ffffff' 
+            iconTheme: {
+              primary: '#ef4444',
+              secondary: theme === 'dark' ? '#1f2937' : '#ffffff'
             },
           }
         }}
@@ -738,7 +772,7 @@ function App() {
         <LoginScreen onLogin={handleLogin} />
       ) : (
         <div className="h-[100dvh] w-full flex flex-col bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg text-gray-800 dark:text-gray-100 lya:text-lya-text font-sans overflow-hidden transition-colors duration-300 relative">
-          
+
           {/* 🔥 BANNER PERSISTENTE DE ALERTA DE RED (Abarca todo el sistema) */}
           <AnimatePresence>
             {isOffline && (
@@ -773,8 +807,8 @@ function App() {
             {/* 🔥 SIDEBAR Z-[50] EN MÓVILES */}
             <motion.aside
               initial={false}
-              animate={{ 
-                x: isMobile ? (isSidebarOpen ? 0 : '-100%') : 0 
+              animate={{
+                x: isMobile ? (isSidebarOpen ? 0 : '-100%') : 0
               }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed top-0 bottom-0 left-0 w-[240px] md:relative h-full bg-white dark:bg-gray-800 lya:bg-lya-surface md:border-r border-gray-200 dark:border-gray-800 lya:border-lya-border/40 shadow-2xl md:shadow-none z-[50] md:z-30 shrink-0 overflow-hidden transition-colors duration-300 flex flex-col"
@@ -786,15 +820,15 @@ function App() {
                 <div className="relative h-16 flex items-center justify-between px-6 border-b border-gray-100 dark:border-gray-700/50 lya:border-lya-border/30 shrink-0">
                   <div className="flex items-center">
                     <div className="w-10 h-10 rounded-full overflow-hidden border-2 border-orange-500/20 dark:border-gray-600 lya:border-lya-primary shadow-sm bg-white flex items-center justify-center shrink-0">
-                      <img 
-                        src={logoLyA} 
-                        alt="Logo 𝓛𝔂𝓪" 
+                      <img
+                        src={logoLyA}
+                        alt="Logo 𝓛𝔂𝓪"
                         className="w-full h-full object-cover"
                       />
                     </div>
                     <span className="ml-3 font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text uppercase tracking-tight text-sm">Menú Principal</span>
                   </div>
-                  
+
                   {/* 🔥 BOTÓN DE CERRAR EN MÓVILES */}
                   {isMobile && (
                     <motion.button
@@ -837,7 +871,7 @@ function App() {
                               <ChevronDown size={16} className="text-gray-400 dark:text-gray-500 lya:text-lya-text/60" />
                             </motion.div>
                           </motion.button>
-                          
+
                           <AnimatePresence initial={false}>
                             {isExpanded && (
                               <motion.div
@@ -861,7 +895,7 @@ function App() {
                 </nav>
 
                 <div className="relative p-4 border-t border-gray-100 dark:border-gray-700/50 lya:border-lya-border/30 bg-gray-50/75 dark:bg-gray-800/80 lya:bg-lya-surface/90 backdrop-blur-sm space-y-3">
-                  
+
                   {!isStandalone && isInstallable && (
                     <motion.button
                       whileTap={{ scale: 0.95 }}
@@ -876,7 +910,7 @@ function App() {
                     </motion.button>
                   )}
 
-                  <motion.button 
+                  <motion.button
                     whileTap={{ scale: 0.95 }}
                     onClick={() => setShowLogoutModal(true)}
                     className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-gray-200 dark:border-gray-700 lya:border-red-200 text-red-500 md:hover:bg-red-50 dark:md:hover:bg-red-900/10 transition-colors text-sm font-bold outline-none"
@@ -894,43 +928,43 @@ function App() {
 
               {/* ⚠️ Sin z-index aquí para NO atrapar los modales (fixed) detrás del sidebar */}
               <div className={`flex flex-col relative w-full flex-1 ${globalScroll ? 'h-full overflow-y-auto custom-scrollbar' : 'h-full overflow-hidden'}`}>
-                
+
                 <header className={`h-16 bg-white/50 dark:bg-gray-800/50 lya:bg-lya-surface/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 lya:border-lya-border/30 flex items-center justify-between px-3 sm:px-6 shrink-0 transition-colors duration-300 relative ${globalScroll ? 'z-10' : 'z-10 sticky top-0'}`}>
                   <div className="flex items-center gap-2 sm:gap-4">
-                     <motion.button
-                       whileTap={{ scale: 0.95 }}
-                       onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                       className="md:hidden p-2 bg-white dark:bg-gray-800 lya:bg-lya-bg md:hover:bg-gray-100 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text rounded-lg transition-colors shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 outline-none"
-                     >
-                       <Menu size={20} />
-                     </motion.button>
+                    <motion.button
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                      className="md:hidden p-2 bg-white dark:bg-gray-800 lya:bg-lya-bg md:hover:bg-gray-100 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-surface text-gray-600 dark:text-gray-300 lya:text-lya-text rounded-lg transition-colors shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/30 outline-none"
+                    >
+                      <Menu size={20} />
+                    </motion.button>
 
-                     <div className="flex items-center ml-1">
-                       <span 
-                         className="text-2xl sm:text-3xl text-gray-900 dark:text-white lya:text-lya-text pb-1 font-bold"
-                         style={{ letterSpacing: '-0.11em', transform: 'scaleX(0.95)' }}
-                       >
-                         𝓛𝔂α
-                       </span>
-                     </div>
+                    <div className="flex items-center ml-1">
+                      <span
+                        className="text-2xl sm:text-3xl text-gray-900 dark:text-white lya:text-lya-text pb-1 font-bold"
+                        style={{ letterSpacing: '-0.11em', transform: 'scaleX(0.95)' }}
+                      >
+                        𝓛𝔂α
+                      </span>
+                    </div>
 
-                     <div className="hidden sm:block h-6 w-px bg-gray-300 dark:bg-gray-700 lya:bg-lya-border/40 mx-1"></div>
+                    <div className="hidden sm:block h-6 w-px bg-gray-300 dark:bg-gray-700 lya:bg-lya-border/40 mx-1"></div>
 
-                     <h2 className="text-lg font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 capitalize hidden sm:block">
-                       {menuConfig.find(g => g.id === activeTab)?.label || 
+                    <h2 className="text-lg font-medium text-gray-500 dark:text-gray-400 lya:text-lya-text/60 capitalize hidden sm:block">
+                      {menuConfig.find(g => g.id === activeTab)?.label ||
                         menuConfig.reduce((encontrado, grupo) => encontrado || grupo.children?.find(c => c.id === activeTab), null)?.label ||
                         'Sistema'}
-                     </h2>
+                    </h2>
                   </div>
 
                   <div className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center justify-center pointer-events-none w-max">
-                     <div className="flex items-center gap-1 sm:gap-1.5 text-gray-900 dark:text-gray-100 lya:text-lya-text">
-                       <Clock className="w-3 h-3 sm:w-4 sm:h-4 text-orange-500 lya:text-lya-secondary" />
-                       <span className="text-sm sm:text-lg font-bold leading-none">{formattedTime}</span>
-                     </div>
-                     <span className="text-[9px] sm:text-xs font-medium text-gray-400 dark:text-gray-500 lya:text-lya-text/50 capitalize mt-0.5 hidden min-[380px]:block">
-                       {formattedDate}
-                     </span>
+                    <div className="flex items-center gap-1 sm:gap-1.5 text-gray-900 dark:text-gray-100 lya:text-lya-text">
+                      <Clock className="w-3 h-3 sm:w-4 sm:h-4 text-orange-500 lya:text-lya-secondary" />
+                      <span className="text-sm sm:text-lg font-bold leading-none">{formattedTime}</span>
+                    </div>
+                    <span className="text-[9px] sm:text-xs font-medium text-gray-400 dark:text-gray-500 lya:text-lya-text/50 capitalize mt-0.5 hidden min-[380px]:block">
+                      {formattedDate}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-2 sm:gap-4">
@@ -943,10 +977,10 @@ function App() {
                           {user?.role || 'Administrador'}
                         </p>
                       </div>
-                      
+
                       <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full overflow-hidden border-2 border-white dark:border-gray-600 lya:border-lya-surface shadow-sm shrink-0 flex items-center justify-center text-white text-xs font-bold uppercase ${
-                        user?.role === 'Administrador' 
-                          ? 'bg-purple-600 dark:bg-purple-500' 
+                        user?.role === 'Administrador'
+                          ? 'bg-purple-600 dark:bg-purple-500'
                           : 'bg-blue-600 lya:bg-lya-primary'
                       }`}>
                         {getInitials(user?.fullName || user?.username)}
@@ -959,28 +993,28 @@ function App() {
                   {activeTab === 'mesas' && <MesasPage globalScroll={globalScroll} />}
                   {activeTab === 'qr' && <QrControlPage />}
                   {activeTab === 'cocina' && <KitchenPage />}
-                  {activeTab === 'pedidos' && <PasteleriaDashboard />} 
-                  {activeTab === 'agenda' && <PasteleriaCalendar />} 
+                  {activeTab === 'pedidos' && <PasteleriaDashboard />}
+                  {activeTab === 'agenda' && <PasteleriaCalendar />}
                   {activeTab === 'catalogo' && <PasteleriaConfigPage />}
-                  {activeTab === 'ajustes' && <MenuManagerPage />} 
+                  {activeTab === 'ajustes' && <MenuManagerPage />}
                   {activeTab === 'caja' && <CashRegisterPage user={user} />}
-                  
+
                   {activeTab === 'inventario' && <InventoryPage />}
                   {activeTab === 'arqueo' && <InventoryReconciliationPage />}
-                  
+
                   {activeTab === 'egresos' && <ExpensesPage />}
-                  {activeTab === 'dashboard' && <NetProfitDashboard />} 
-                  
+                  {activeTab === 'dashboard' && <NetProfitDashboard />}
+
                   {['usuarios', 'interfaz', 'cuentas', 'hardware'].includes(activeTab) && (
-                    <SettingsPage 
-                      uiSize={uiSize} 
-                      setUiSize={setUiSize} 
-                      activeTab={activeTab} 
-                      globalScroll={globalScroll} 
+                    <SettingsPage
+                      uiSize={uiSize}
+                      setUiSize={setUiSize}
+                      activeTab={activeTab}
+                      globalScroll={globalScroll}
                       setGlobalScroll={setGlobalScroll}
                     />
                   )}
-                  
+
                   {activeTab === 'reportes' && <ReportsPage />}
                 </main>
 
@@ -1006,14 +1040,14 @@ function App() {
                         <motion.button
                           whileTap={!isUpdating ? { scale: 0.95 } : {}}
                           onClick={async () => {
-                            if (isUpdating) return; 
+                            if (isUpdating) return;
                             setIsUpdating(true);
                             try {
                               await new Promise(resolve => setTimeout(resolve, 600));
                               await updateServiceWorker(true);
                             } catch (error) {
                               console.error("Error al actualizar la PWA:", error);
-                              setIsUpdating(false); 
+                              setIsUpdating(false);
                               toast.error("Error al actualizar. Intenta recargar manualmente.");
                             }
                           }}
@@ -1070,7 +1104,7 @@ function App() {
                             onClick={async () => {
                               setIsLoggingOut(true);
                               try {
-                                await new Promise(r => setTimeout(r, 800)); 
+                                await new Promise(r => setTimeout(r, 800));
                                 await handleLogout();
                               } finally {
                                 setIsLoggingOut(false);
@@ -1093,6 +1127,24 @@ function App() {
                     </div>
                   )}
                 </AnimatePresence>
+
+                {/* MODAL RÁPIDO GLOBAL DE APERTURA DE TURNO AL COBRAR CON CAJA CERRADA */}
+                <QuickOpenShiftModal
+                  isOpen={quickShiftPrompt.isOpen}
+                  user={user}
+                  promptMessage={quickShiftPrompt.message}
+                  isFromPaymentBlock={true}
+                  onClose={() => {
+                    const rejectFn = quickShiftPrompt.reject;
+                    setQuickShiftPrompt({ isOpen: false, message: '', resolve: null, reject: null });
+                    if (rejectFn) rejectFn(new Error('OPEN_SHIFT_CANCELLED'));
+                  }}
+                  onSuccess={(openedShift) => {
+                    const resolveFn = quickShiftPrompt.resolve;
+                    setQuickShiftPrompt({ isOpen: false, message: '', resolve: null, reject: null });
+                    if (resolveFn) resolveFn(openedShift);
+                  }}
+                />
 
               </div>
             </div>

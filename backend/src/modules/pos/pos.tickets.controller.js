@@ -513,7 +513,7 @@ export const shareOrderTicket = async (req, res) => {
         #ticket-barcode { width: 100%; max-width: 300px; height: auto; display: block; margin: 0 auto; image-rendering: pixelated; }
 
         @media print {
-          .no-print { display: none !important; }
+          .no-print, .hide-in-pdf { display: none !important; }
           body { background-color: white !important; padding: 0 !important; }
           #ticket-card { box-shadow: none !important; border: none !important; margin: 0 auto !important; }
         }
@@ -686,7 +686,7 @@ export const shareOrderTicket = async (req, res) => {
               <p class="text-[11px] text-slate-600 font-medium leading-relaxed">
                 Segunda Calle Ote. Nte., Nuevo Mexico,<br>30540 Pijijiapan, Chis.
               </p>
-              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline no-print">
+              <a href="https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a" target="_blank" class="hide-in-pdf inline-flex items-center justify-center gap-1.5 mt-3 bg-white border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold text-slate-700 shadow-sm active:scale-95 transition-all no-underline no-print">
                 📍 Ver en Google Maps
               </a>
             </div>
@@ -755,7 +755,12 @@ export const shareOrderTicket = async (req, res) => {
             const canvas = await html2canvas(element, {
               scale: 3,
               useCORS: true,
-              backgroundColor: '#ffffff'
+              backgroundColor: '#ffffff',
+              scrollY: 0,
+              scrollX: 0,
+              onclone: (clonedDoc) => {
+                clonedDoc.querySelectorAll('.hide-in-pdf').forEach((el) => el.remove());
+              }
             });
 
             const imgData = canvas.toDataURL('image/png');

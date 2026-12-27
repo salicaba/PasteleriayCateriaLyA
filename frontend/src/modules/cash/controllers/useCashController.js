@@ -3,20 +3,15 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../../api/client';
 import { socket } from '../../../api/socket';
 import toast from 'react-hot-toast';
+import { getMexicoTodayYMD } from '../../../utils/dateUtils';
 
-export const useCashController = (user) => {
+export const useCashController = (user, { enabled = true } = {}) => {
   const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [searchingHistory, setSearchingHistory] = useState(false);
   const [historicalQuery, setHistoricalQuery] = useState('');
 
-  const [selectedDate, setSelectedDate] = useState(() => {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const day = String(today.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  });
+  const [selectedDate, setSelectedDate] = useState(() => getMexicoTodayYMD());
 
   const [confirmModal, setConfirmModal] = useState({
     isOpen: false,
@@ -30,6 +25,11 @@ export const useCashController = (user) => {
   const hasLoadedOnceRef = useRef(false);
 
   const fetchTransactions = useCallback(async ({ date, referenceId = '', silent = false } = {}) => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+
     const isHistorical = Boolean(referenceId && String(referenceId).trim());
 
     if (!silent) {
@@ -59,18 +59,24 @@ export const useCashController = (user) => {
         setSearchingHistory(false);
       }
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
+    if (!enabled) {
+      setTransactions([]);
+      setLoading(false);
+      return;
+    }
     fetchTransactions({
       date: selectedDate,
       referenceId: historicalQuery,
       silent: false
     });
-  }, [selectedDate, historicalQuery, fetchTransactions]);
+  }, [enabled, selectedDate, historicalQuery, fetchTransactions]);
 
-  // Sincronización en tiempo real (respeta si estás viendo un día o el historial de un PED-...)
   useEffect(() => {
+    if (!enabled) return;
+
     const scheduleSilentRefresh = () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       syncTimerRef.current = setTimeout(() => {
@@ -100,7 +106,7 @@ export const useCashController = (user) => {
       socket.off('cash:updated', scheduleSilentRefresh);
       socket.off('connect', scheduleSilentRefresh);
     };
-  }, [selectedDate, historicalQuery, fetchTransactions]);
+  }, [enabled, selectedDate, historicalQuery, fetchTransactions]);
 
   const clearHistoricalSearch = useCallback(() => {
     setHistoricalQuery('');
