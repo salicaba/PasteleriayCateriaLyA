@@ -156,6 +156,7 @@ export default function PasteleriaDashboard() {
   // ESCÁNER DE CÓDIGO DE BARRAS PARA PASTELERÍA (PED-...)
   const isScannerEnabled =
     !loading &&
+    !isSubmitting &&
     !isModalOpen &&
     !abonoModal.isOpen &&
     !confirmModal.isOpen &&
@@ -370,7 +371,7 @@ export default function PasteleriaDashboard() {
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchQuery.trim()) {
-                  const candidate = searchQuery.trim().toUpperCase().replace(/'/g, '-');
+                  const candidate = searchQuery.trim().toUpperCase().replace(/['´]/g, '-');
                   if (candidate.startsWith('PED-') || /^\d{7,}$/.test(candidate)) {
                     e.preventDefault();
                     setSearchQuery('');

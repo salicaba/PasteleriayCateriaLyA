@@ -438,9 +438,9 @@ export const usePedidosController = () => {
     }
   }, []);
 
-  // 🔥 NUEVO: Escáner de código de barras -> abre el pedido directo en DetallePedidoModal
+  // 🔥 Escáner de código de barras -> abre el pedido directo en DetallePedidoModal (blindado contra 404/errores)
   const abrirPedidoPorCodigo = useCallback(async (rawCode) => {
-    const clean = String(rawCode || '').trim().toUpperCase().replace(/'/g, '-');
+    const clean = String(rawCode || '').trim().toUpperCase().replace(/['´]/g, '-');
     if (!clean) return false;
 
     const matchLocal = pedidosRef.current.find((p) => {
@@ -459,16 +459,21 @@ export const usePedidosController = () => {
     }
 
     // Respaldo: buscar directo en BD (ej. creado hace segundos en otro dispositivo)
-    const remoto = await fetchPedidoByIdReal(clean);
-    if (remoto?.id) {
-      upsertPedidoInState(remoto);
-      setDetalleModal({ isOpen: true, pedido: remoto });
-      if (remoto.estado === 'entregado') {
-        toast('Este pedido ya fue entregado', { icon: '✅' });
-      } else if (remoto.estado === 'cancelado') {
-        toast('Este pedido está cancelado', { icon: '⚠️' });
+    try {
+      const remoteTarget = /^\d{7,}$/.test(clean) ? `PED-${clean}` : clean;
+      const remoto = await fetchPedidoByIdReal(remoteTarget);
+      if (remoto?.id) {
+        upsertPedidoInState(remoto);
+        setDetalleModal({ isOpen: true, pedido: remoto });
+        if (remoto.estado === 'entregado') {
+          toast('Este pedido ya fue entregado', { icon: '✅' });
+        } else if (remoto.estado === 'cancelado') {
+          toast('Este pedido está cancelado', { icon: '⚠️' });
+        }
+        return true;
       }
-      return true;
+    } catch {
+      // Si el servidor responde 404 o falla, continuamos al mensaje de no encontrado
     }
 
     toast.error(`No se encontró ningún pedido con código "${clean}"`);

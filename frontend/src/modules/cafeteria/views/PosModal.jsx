@@ -4,15 +4,16 @@ import { createPortal } from 'react-dom';
 import { Loader2, X, Search, Check, CheckCircle2, AlertCircle, AlertTriangle, ShoppingBag, ChevronDown, Gift, Sparkles, Layers, Tag, Filter, Receipt, ShieldAlert, ScanBarcode } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-import client from '../../../api/client'; 
+import client from '../../../api/client';
+import { socket } from '../../../api/socket';
 import { usePosController } from '../controllers/usePosController';
-import { usePosMenu } from '../controllers/usePosMenu'; 
+import { usePosMenu } from '../controllers/usePosMenu';
 import { ProductCard, getPromoColor } from './ProductCard';
-import { TicketSidebar } from './TicketSidebar'; 
+import { TicketSidebar } from './TicketSidebar';
 import { CategoryBar } from './CategoryBar';
 import { SuccessScreen } from './SuccessScreen';
 import { ProductOptionsModal } from './ProductOptionsModal';
-import { CheckoutModal } from './CheckoutModal'; 
+import { CheckoutModal } from './CheckoutModal';
 import { OpcionesMesaModal } from './OpcionesMesaModal';
 import { TicketPreviewModal } from './TicketPreviewModal';
 import MenuLoader from '../../../components/animations/MenuLoader';
@@ -101,30 +102,29 @@ const getShortPromoLabel = (promo) => {
 };
 
 const backdropVariants = { hidden: { opacity: 0 }, visible: { opacity: 1 } };
-const modalVariants = { 
-  hidden: { y: "100%", opacity: 0 }, 
-  visible: { y: 0, opacity: 1, transition: { type: "spring", damping: 26, stiffness: 260 } }, 
-  exit: { y: "100%", opacity: 0 } 
+const modalVariants = {
+  hidden: { y: '100%', opacity: 0 },
+  visible: { y: 0, opacity: 1, transition: { type: 'spring', damping: 26, stiffness: 260 } },
+  exit: { y: '100%', opacity: 0 }
 };
 
-export const PosModal = ({ 
-  isOpen, onClose, onClosingChange, mesa, todasLasMesas, onTableRelease, onUpdateTable, 
-  onUnirMesas, onPagoParcial, inline = false, showToast: externalShowToast 
+export const PosModal = ({
+  isOpen, onClose, onClosingChange, mesa, todasLasMesas, onTableRelease, onUpdateTable,
+  onUnirMesas, onPagoParcial, inline = false, showToast: externalShowToast
 }) => {
-  
   const getLoggedUserName = () => {
     try {
       const sessionStr = localStorage.getItem('lya_pos_session');
       if (sessionStr) {
         const { userData } = JSON.parse(sessionStr);
-        if (userData && userData.fullName) return userData.fullName.split(' ')[0]; 
+        if (userData && userData.fullName) return userData.fullName.split(' ')[0];
         if (userData && userData.username) return userData.username;
       }
       const lyaUser = JSON.parse(localStorage.getItem('lya_user') || '{}');
       if (lyaUser.fullName) return lyaUser.fullName.split(' ')[0];
       if (lyaUser.username) return lyaUser.username;
     } catch (e) {
-      console.error("Error leyendo sesión del cajero:", e);
+      console.error('Error leyendo sesión del cajero:', e);
     }
     return 'Cajero en turno';
   };
@@ -144,6 +144,7 @@ export const PosModal = ({
   const [checkoutTarget, setCheckoutTarget] = useState({ type: 'full', cuentaName: null, amount: 0 });
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
+  const [barcodeAutoAdd, setBarcodeAutoAdd] = useState(true);
 
   const lockWhatsAppRef = useRef(false);
   const [localToast, setLocalToast] = useState(null);
@@ -156,6 +157,40 @@ export const PosModal = ({
       if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
     };
   }, []);
+
+  // 🔫 Sincroniza el ajuste "Añadir al carrito automáticamente" desde Configuración > Hardware
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+
+    const loadBarcodeConfig = async () => {
+      try {
+        const res = await client.get('/settings');
+        if (!active) return;
+        if (res.data?.barcode_config && typeof res.data.barcode_config.autoAdd === 'boolean') {
+          setBarcodeAutoAdd(res.data.barcode_config.autoAdd);
+        }
+      } catch {
+        // Conserva el valor por defecto (true) si falla la petición
+      }
+    };
+
+    const handleConfigUpdate = (updates) => {
+      if (updates?.barcode_config && typeof updates.barcode_config.autoAdd === 'boolean') {
+        setBarcodeAutoAdd(updates.barcode_config.autoAdd);
+      }
+    };
+
+    loadBarcodeConfig();
+    socket.on('config:update', handleConfigUpdate);
+    socket.on('connect', loadBarcodeConfig);
+
+    return () => {
+      active = false;
+      socket.off('config:update', handleConfigUpdate);
+      socket.off('connect', loadBarcodeConfig);
+    };
+  }, [isOpen]);
 
   const showToast = useCallback((msg, type = 'success') => {
     if (externalShowToast) {
@@ -175,16 +210,16 @@ export const PosModal = ({
   const isLlevar = (mesa?.zona === 'llevar' || mesa?.orderType === 'LLEVAR') && !esMesaFisica;
   const isVitrina = mesa?.zona === 'vitrina' || mesa?.id === 'VITRINA-EXPRESS';
 
-  const { 
-    dbProducts, dbCategories, activePromotions, isMenuReady, filtroTexto, setFiltroTexto, 
-    categoriaActiva, setCategoriaActiva, promoFiltro, setPromoFiltro, filteredProducts 
+  const {
+    dbProducts, dbCategories, activePromotions, isMenuReady, filtroTexto, setFiltroTexto,
+    categoriaActiva, setCategoriaActiva, promoFiltro, setPromoFiltro, filteredProducts
   } = usePosMenu(isVitrina);
 
   const allGlobalProducts = useMemo(() => dbProducts || [], [dbProducts]);
 
   const validTodayPromos = useMemo(() => {
-    const promosArray = Array.isArray(activePromotions) 
-      ? activePromotions 
+    const promosArray = Array.isArray(activePromotions)
+      ? activePromotions
       : (activePromotions?.data || activePromotions?.promotions || []);
 
     const nowInChiapasStr = new Date().toLocaleString('en-US', { timeZone: 'America/Mexico_City' });
@@ -199,7 +234,7 @@ export const PosModal = ({
       if (Array.isArray(daysRaw)) {
         validDaysAsNumbers = daysRaw.map(Number);
       } else if (typeof daysRaw === 'string') {
-        try { validDaysAsNumbers = JSON.parse(daysRaw).map(Number); } 
+        try { validDaysAsNumbers = JSON.parse(daysRaw).map(Number); }
         catch (e) { validDaysAsNumbers = daysRaw.replace(/[\[\]]/g, '').split(',').map(n => Number(n.trim())); }
       }
       if (validDaysAsNumbers.length > 0 && !validDaysAsNumbers.includes(today)) return false;
@@ -259,8 +294,8 @@ export const PosModal = ({
     }
   };
 
-  const { 
-    cart, total, addToCart, removeFromCart, deleteLine, 
+  const {
+    cart, total, addToCart, removeFromCart, deleteLine,
     handleCheckout, handleCloseTable, handlePrintTicket, isSuccess,
     unsentTotal, hasUnsentItems, simulateKitchenSend, toggleDeliveredStatus,
     cuentaActiva, setCuentaActiva, cuentasDisponibles, addNewCuenta, getSubtotalByCuenta, payCuenta,
@@ -310,7 +345,7 @@ export const PosModal = ({
     if (isAccountLocked) {
       playScanBeep(true);
       showToast(`La cuenta "${parseAccountName(cuentaActiva)}" ya está pagada/bloqueada.`, 'warning');
-      return true;
+      return 'blocked';
     }
 
     const decoded = decodeScannedSku(code, allGlobalProducts);
@@ -327,7 +362,7 @@ export const PosModal = ({
     if (isVitrina && product.requiereCocina !== false) {
       playScanBeep(true);
       showToast(`"${prodName}" requiere cocina y no está habilitado en Mostrador.`, 'warning');
-      return true;
+      return 'blocked';
     }
 
     // Validar Agotado / Sin stock
@@ -335,7 +370,7 @@ export const PosModal = ({
     if (isAgotado) {
       playScanBeep(true);
       showToast(`"${prodName}" está agotado.`, 'warning');
-      return true;
+      return 'blocked';
     }
 
     // Validar límite de stock actual en carrito
@@ -346,7 +381,29 @@ export const PosModal = ({
     if (product.controlarStock === true && currentCartQty >= product.stock && product.stock > 0) {
       playScanBeep(true);
       showToast(`Límite en carrito: Solo quedan ${product.stock} de "${prodName}".`, 'warning');
-      return true;
+      return 'blocked';
+    }
+
+    // Si "Añadir al carrito automáticamente" está apagado en Hardware:
+    // abre opciones (si tiene) o filtra el producto en el menú para confirmación manual
+    if (!barcodeAutoAdd) {
+      playScanBeep(false);
+      if (hasProductOptions(product)) {
+        setSelectedProduct(product);
+        showToast(
+          decoded.summaryText
+            ? `"${prodName}" (${decoded.summaryText}): confirma para agregar.`
+            : `"${prodName}": confirma opciones para agregar.`,
+          'success'
+        );
+        return 'modal';
+      }
+
+      setPromoFiltro(null);
+      setCategoriaActiva('todas');
+      setFiltroTexto(prodName);
+      showToast(`Encontrado: ${prodName}. Tócalo para agregarlo al carrito.`, 'success');
+      return 'filtered';
     }
 
     // Respaldo: solo abrir modal si una etiqueta vieja referencia opciones eliminadas
@@ -359,7 +416,7 @@ export const PosModal = ({
           : `Selecciona las opciones de "${prodName}".`,
         'warning'
       );
-      return true;
+      return 'modal';
     }
 
     // Tanto SKU normal (con opciones por defecto) como SKU personalizado -> DIRECTO AL CARRITO
@@ -383,15 +440,27 @@ export const PosModal = ({
           : `Agregado: ${prodName}`,
         'success'
       );
-      return true;
+      return 'added';
     }
 
     // Producto simple sin opciones -> directo al carrito
     addToCart(product);
     playScanBeep(false);
     showToast(`Agregado: ${prodName}`, 'success');
-    return true;
-  }, [isAccountLocked, cuentaActiva, allGlobalProducts, isVitrina, activeCart, addToCart, showToast]);
+    return 'added';
+  }, [
+    isAccountLocked,
+    cuentaActiva,
+    allGlobalProducts,
+    isVitrina,
+    activeCart,
+    barcodeAutoAdd,
+    addToCart,
+    showToast,
+    setPromoFiltro,
+    setCategoriaActiva,
+    setFiltroTexto,
+  ]);
 
   const hasBlockingOverlay = Boolean(
     selectedProduct ||
@@ -402,6 +471,7 @@ export const PosModal = ({
     pendingPromoReward ||
     promoWarning?.isOpen ||
     closingOverlay ||
+    isProcessingAction ||
     (isSuccess && !isVitrina) ||
     paymentSuccessData
   );
@@ -413,8 +483,8 @@ export const PosModal = ({
 
   const cleanCuentasDisponibles = cuentasDisponibles.filter(cuenta => {
     const itemsDeCuenta = cart.filter(i => (i.cuenta || 'General') === cuenta);
-    if (itemsDeCuenta.length === 0) return true; 
-    return !itemsDeCuenta.every(i => i.status === 'CANCELLED'); 
+    if (itemsDeCuenta.length === 0) return true;
+    return !itemsDeCuenta.every(i => i.status === 'CANCELLED');
   }).sort((a, b) => {
     const isAPaid = cuentasPagadasReales.includes(a);
     const isBPaid = cuentasPagadasReales.includes(b);
@@ -460,15 +530,15 @@ export const PosModal = ({
   let nombreParaSidebar = '';
 
   if (rawNumeroStr.includes(' - ')) {
-     const partes = rawNumeroStr.split(' - ');
-     numeroReal = partes[0].trim();
-     nombreParaSidebar = partes.slice(1).join(' - ').trim();
+    const partes = rawNumeroStr.split(' - ');
+    numeroReal = partes[0].trim();
+    nombreParaSidebar = partes.slice(1).join(' - ').trim();
   } else {
-     numeroReal = rawNumeroStr.trim();
+    numeroReal = rawNumeroStr.trim();
   }
   if (!isLlevar && !isVitrina) numeroReal = numeroReal.replace(/#/g, '').trim();
 
-  const loaderTitle = isVitrina ? "Preparando el mostrador..." : isLlevar ? "Preparando pedido para llevar..." : "Preparando tu mesa...";
+  const loaderTitle = isVitrina ? 'Preparando el mostrador...' : isLlevar ? 'Preparando pedido para llevar...' : 'Preparando tu mesa...';
 
   const HeaderTitle = () => {
     if (isVitrina) return <h3 className="font-black text-gray-900 dark:text-white lya:text-lya-text text-xl flex items-center gap-2">Mostrador ⚡</h3>;
@@ -484,11 +554,11 @@ export const PosModal = ({
     const orderId = mesa?.orderId || mesa?.id;
     const shortId = orderId.split('-')[0];
     let shareLink = `https://pascaf-lya.vercel.app/api/pos/ticket/${shortId}`;
-    
+
     if (cuentaName && cuentaName !== 'Todas') shareLink += `?cuenta=${encodeURIComponent(cuentaName)}`;
 
     const direccionTexto = `📍 *UBICACIÓN:* Segunda Calle Ote. Nte., Nuevo Mexico, 30540 Pijijiapan, Chis.\n🗺 *VER MAPA:* https://maps.app.goo.gl/hTiGxsjqGc5VEr5A8?g_st=a`;
-    
+
     let textoCuenta = '';
     if (isVitrina) {
       textoCuenta = ' de *Mostrador*';
@@ -523,13 +593,13 @@ export const PosModal = ({
     }, 600);
   };
 
-  const handleConfirmOption = (productWithOptions) => { 
-    addToCart(productWithOptions); 
-    setSelectedProduct(null); 
+  const handleConfirmOption = (productWithOptions) => {
+    addToCart(productWithOptions);
+    setSelectedProduct(null);
   };
 
   const handleSendToKitchen = async () => {
-    if (!hasUnsentItems || isProcessingAction) return; 
+    if (!hasUnsentItems || isProcessingAction) return;
     setIsProcessingAction(true);
     try {
       await new Promise((resolve, reject) => {
@@ -552,50 +622,50 @@ export const PosModal = ({
     const isMesaCompletaLista = validateAllDelivered();
     const isAlgunaCuentaLista = cuentasActivas.some(cuenta => validateAllDelivered(cuenta));
 
-    if (!isVitrina && !isMesaCompletaLista && !isAlgunaCuentaLista) { 
-      showToast("Debes tener al menos una cuenta con todos sus productos ENTREGADOS para poder cobrar.", "warning");
-      return; 
+    if (!isVitrina && !isMesaCompletaLista && !isAlgunaCuentaLista) {
+      showToast('Debes tener al menos una cuenta con todos sus productos ENTREGADOS para poder cobrar.', 'warning');
+      return;
     }
-    
+
     if (activeCart.length === 0 && (!mesa.total || mesa.total === 0)) return;
     setCheckoutTarget({ type: 'full', cuentaName: null, amount: total });
-    setShowCheckout(true); 
+    setShowCheckout(true);
   };
 
   const handleOpenPayCuenta = (cuentaName) => {
-    if (!isVitrina && !validateAllDelivered(cuentaName)) { 
-      showToast(`Los productos de la cuenta "${parseAccountName(cuentaName)}" deben estar ENTREGADOS antes de cobrar.`, "warning");
-      return; 
+    if (!isVitrina && !validateAllDelivered(cuentaName)) {
+      showToast(`Los productos de la cuenta "${parseAccountName(cuentaName)}" deben estar ENTREGADOS antes de cobrar.`, 'warning');
+      return;
     }
     const subtotal = getSubtotalByCuenta(cuentaName);
-    if (subtotal > 0) { 
-      setCheckoutTarget({ type: 'partial', cuentaName, amount: subtotal }); 
-      setShowCheckout(true); 
+    if (subtotal > 0) {
+      setCheckoutTarget({ type: 'partial', cuentaName, amount: subtotal });
+      setShowCheckout(true);
     }
   };
 
   const handleFinalizePayment = async (paymentDetails) => {
     const { amountPaid, targetType, cuentaName, isLastInBatch } = paymentDetails;
-    
-    if (targetType === 'partial' || targetType === 'silent_partial') { 
-      await payCuenta(cuentaName, paymentDetails, () => { 
-        if (onPagoParcial) onPagoParcial(mesa.id, amountPaid); 
+
+    if (targetType === 'partial' || targetType === 'silent_partial') {
+      await payCuenta(cuentaName, paymentDetails, () => {
+        if (onPagoParcial) onPagoParcial(mesa.id, amountPaid);
         if (targetType === 'partial') {
           setPaymentSuccessData({ title: '¡Cuenta Cobrada!', message: `La cuenta "${parseAccountName(cuentaName)}" ha sido pagada exitosamente.` });
           setTimeout(() => setPaymentSuccessData(null), 2000);
         }
-        if (isLastInBatch) setShowCheckout(false); 
-      }); 
-      return; 
+        if (isLastInBatch) setShowCheckout(false);
+      });
+      return;
     }
-    
+
     if (unsentTotal > 0 && onUpdateTable) onUpdateTable(mesa.id, unsentTotal);
-    
+
     if (isLlevar || isVitrina) {
       await handleCheckout(paymentDetails, () => {
-         setPaymentSuccessData({ title: '¡Cobro Exitoso!', message: `El total ha sido pagado exitosamente.` });
-         setTimeout(() => setPaymentSuccessData(null), 2000);
-         setShowCheckout(false); 
+        setPaymentSuccessData({ title: '¡Cobro Exitoso!', message: 'El total ha sido pagado exitosamente.' });
+        setTimeout(() => setPaymentSuccessData(null), 2000);
+        setShowCheckout(false);
       });
       return;
     }
@@ -607,28 +677,28 @@ export const PosModal = ({
       for (let i = 0; i < cuentasActivas.length; i++) {
         const cName = cuentasActivas[i];
         const subtotalCuenta = getSubtotalByCuenta(cName);
-        
+
         const partialPaymentDetails = {
           ...paymentDetails,
-          amountPaid: subtotalCuenta, 
+          amountPaid: subtotalCuenta,
           targetType: 'silent_partial',
           cuentaName: cName,
           isLastInBatch: i === cuentasActivas.length - 1
         };
-        
+
         await new Promise((resolve, reject) => {
           payCuenta(cName, partialPaymentDetails, () => {
-             if (onPagoParcial) onPagoParcial(mesa.id, subtotalCuenta);
-             resolve();
+            if (onPagoParcial) onPagoParcial(mesa.id, subtotalCuenta);
+            resolve();
           }).catch(reject);
         });
       }
-      
-      setPaymentSuccessData({ title: '¡Cobro Exitoso!', message: `Todas las cuentas han sido pagadas exitosamente.` });
+
+      setPaymentSuccessData({ title: '¡Cobro Exitoso!', message: 'Todas las cuentas han sido pagadas exitosamente.' });
       setTimeout(() => setPaymentSuccessData(null), 2000);
-      setShowCheckout(false); 
+      setShowCheckout(false);
     } catch (error) {
-      showToast("Error al cobrar algunas cuentas", "error");
+      showToast('Error al cobrar algunas cuentas', 'error');
     } finally {
       setIsProcessingAction(false);
     }
@@ -693,7 +763,7 @@ export const PosModal = ({
       }
       if (!inline && isMountedRef.current) onClose();
     } catch (error) {
-      console.error("Error liberando mesa:", error);
+      console.error('Error liberando mesa:', error);
       handleAbortClosing();
       throw error;
     }
@@ -750,14 +820,14 @@ export const PosModal = ({
   const executeRealPrint = async () => {
     if (isProcessingAction) return;
     setIsProcessingAction(true);
-    
+
     const targetCuenta = previewTicketData.cuentaName;
-    setPreviewTicketData(null); 
+    setPreviewTicketData(null);
     showToast('Enviando ticket a la impresora...', 'success');
-    
-    try { 
-      await handlePrintTicket(targetCuenta); 
-    } catch (error) { 
+
+    try {
+      await handlePrintTicket(targetCuenta);
+    } catch (error) {
       showToast('Error al intentar imprimir el ticket', 'error');
     } finally {
       setIsProcessingAction(false);
@@ -783,13 +853,13 @@ export const PosModal = ({
         if (telefonosGuardados.length === 1) telefonoPredeterminado = telefonosGuardados[0];
       }
       setPreviewTicketData({ cuentaName: c, telefono: telefonoPredeterminado });
-    }, 
-    onCloseTable: finalizeTable, toggleDeliveredStatus, 
-    isLlevar: (isLlevar || isVitrina), 
-    isVitrina, 
+    },
+    onCloseTable: finalizeTable, toggleDeliveredStatus,
+    isLlevar: (isLlevar || isVitrina),
+    isVitrina,
     toggleItemTakeaway, cuentasTelefonos,
-    onDeliverAll: deliverAllActiveItems,           
-    onCancelItem: cancelItem,                    
+    onDeliverAll: deliverAllActiveItems,
+    onCancelItem: cancelItem,
     onCancelFullOrder: handleCancelFullOrderSafe,
     onCancelAccount: cancelAccountItems,
     nombreCliente: isLlevar ? nombreParaSidebar : null,
@@ -812,22 +882,24 @@ export const PosModal = ({
           <div className="flex items-center gap-2.5 sm:gap-3 mb-4">
             <div className="relative flex-1 min-w-0">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500 lya:text-lya-text/40" size={18} />
-              <input 
-                type="text" 
-                placeholder="Buscar producto o escanear SKU..." 
-                value={filtroTexto} 
+              <input
+                type="text"
+                placeholder="Buscar producto o escanear SKU..."
+                value={filtroTexto}
                 onChange={(e) => setFiltroTexto(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && filtroTexto.trim()) {
                     const matched = decodeScannedSku(filtroTexto.trim(), allGlobalProducts);
                     if (matched) {
                       e.preventDefault();
-                      handleBarcodeScan(filtroTexto.trim());
-                      setFiltroTexto('');
+                      const outcome = handleBarcodeScan(filtroTexto.trim());
+                      if (outcome !== 'filtered') {
+                        setFiltroTexto('');
+                      }
                     }
                   }
                 }}
-                className="w-full pl-11 pr-10 py-3 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-[1.5rem] text-sm font-bold outline-none focus:ring-4 focus:ring-orange-500/10 lya:focus:ring-lya-secondary/20 border-2 border-transparent focus:border-orange-500 dark:focus:border-orange-500 lya:focus:border-lya-secondary transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40" 
+                className="w-full pl-11 pr-10 py-3 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-[1.5rem] text-sm font-bold outline-none focus:ring-4 focus:ring-orange-500/10 lya:focus:ring-lya-secondary/20 border-2 border-transparent focus:border-orange-500 dark:focus:border-orange-500 lya:focus:border-lya-secondary transition-all text-gray-800 dark:text-white lya:text-lya-text placeholder-gray-400 dark:placeholder-gray-500 lya:placeholder-lya-text/40"
               />
               {filtroTexto ? (
                 <button
@@ -862,15 +934,15 @@ export const PosModal = ({
                 </span>
               )}
             </motion.button>
-            
+
             <AnimatePresence>
               {suspendedPromos?.length > 0 && (
-                <motion.div 
-                  initial={{ scale: 0.8, opacity: 0 }} 
-                  animate={{ scale: 1, opacity: 1 }} 
+                <motion.div
+                  initial={{ scale: 0.8, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.8, opacity: 0 }}
                 >
-                  <motion.button 
+                  <motion.button
                     whileTap={{ scale: 0.9 }}
                     onClick={() => {
                       showToast(`⚠️ Promos suspendidas por falta de stock: ${suspendedPromos.map(p => p.name).join(', ')}`, 'warning');
@@ -889,10 +961,10 @@ export const PosModal = ({
             </AnimatePresence>
 
             {!inline && (
-              <motion.button 
+              <motion.button
                 whileTap={!closingOverlay ? { scale: 0.95 } : {}}
                 disabled={!!closingOverlay}
-                onClick={() => { if (!closingOverlay) onClose(); }} 
+                onClick={() => { if (!closingOverlay) onClose(); }}
                 className="p-3 bg-white dark:bg-gray-800 lya:bg-lya-bg border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 md:hover:bg-gray-50 dark:md:hover:bg-gray-700 lya:md:hover:bg-lya-border/50 rounded-[1.25rem] text-gray-500 dark:text-gray-400 transition-colors shadow-sm shrink-0 outline-none disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <X size={20} />
@@ -903,136 +975,136 @@ export const PosModal = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 custom-scrollbar pb-32 md:pb-5 relative flex flex-col">
-            
-            {ticketPromoStatus && !promoFiltro && (
-              <div className="mb-4 shrink-0">
-                <div className="p-3 sm:px-4 sm:py-3 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/30 lya:bg-emerald-50/90 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm">
-                  <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0 shadow-sm">
-                      <Receipt size={12} strokeWidth={2.5} />
-                      {getShortPromoLabel(ticketPromoStatus.primary)}
-                    </span>
-                    <p className="text-xs font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text leading-relaxed text-justify">
-                      <span className="font-black text-emerald-700 dark:text-emerald-400 mr-1.5">
-                        {ticketPromoStatus.primary.name || 'Promo en Ticket'}:
-                      </span>
-                      {getPromoRuleDescription(ticketPromoStatus.primary)}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                    {ticketPromoStatus.qualifying ? (
-                      <span className="px-2.5 py-1 rounded-xl bg-emerald-600/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-black border border-emerald-500/30">
-                        ✅ Aplicado en {parseAccountName(cuentaActiva)}
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-1 rounded-xl bg-white/90 dark:bg-gray-900/70 lya:bg-lya-surface text-gray-700 dark:text-gray-300 lya:text-lya-text text-[11px] font-black border border-emerald-200 dark:border-emerald-800/50">
-                        Faltan ${Math.max(0, Number(ticketPromoStatus.primary.minTicketAmount || ticketPromoStatus.primary.min_ticket_amount || 0) - activeAccountPhysicalSubtotal).toFixed(2)} en {parseAccountName(cuentaActiva)}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowPromoGuide(true)}
-                      className="px-2.5 py-1 rounded-xl bg-emerald-600/10 dark:bg-emerald-500/15 text-[11px] font-black text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 md:hover:bg-emerald-600/20 transition-colors leading-normal"
-                    >
-                      Ver reglas
-                    </button>
-                  </div>
+          {ticketPromoStatus && !promoFiltro && (
+            <div className="mb-4 shrink-0">
+              <div className="p-3 sm:px-4 sm:py-3 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/30 lya:bg-emerald-50/90 border border-emerald-200 dark:border-emerald-800/50 lya:border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm">
+                <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0 shadow-sm">
+                    <Receipt size={12} strokeWidth={2.5} />
+                    {getShortPromoLabel(ticketPromoStatus.primary)}
+                  </span>
+                  <p className="text-xs font-bold text-gray-700 dark:text-gray-200 lya:text-lya-text leading-relaxed text-justify">
+                    <span className="font-black text-emerald-700 dark:text-emerald-400 mr-1.5">
+                      {ticketPromoStatus.primary.name || 'Promo en Ticket'}:
+                    </span>
+                    {getPromoRuleDescription(ticketPromoStatus.primary)}
+                  </p>
                 </div>
-              </div>
-            )}
 
-            {promoFiltro && activeFilterColorScheme && (
-              <motion.div
-                key={`banner-${promoFiltro.id}`}
-                initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.18, ease: "easeOut" }}
-                className="mb-4 shrink-0"
-              >
-                <div className={`p-3.5 sm:p-4 rounded-[1.5rem] border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm ${activeFilterColorScheme.bannerBg}`}>
-                  <div className="flex items-start sm:items-center gap-3 min-w-0">
-                    <span className={`px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shrink-0 shadow-sm ${activeFilterColorScheme.badge}`}>
-                      {isFilteredPromoCombinable ? <Layers size={13} strokeWidth={2.5} /> : <Tag size={13} strokeWidth={2.5} />}
-                      {getShortPromoLabel(promoFiltro)}
+                <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                  {ticketPromoStatus.qualifying ? (
+                    <span className="px-2.5 py-1 rounded-xl bg-emerald-600/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-black border border-emerald-500/30">
+                      ✅ Aplicado en {parseAccountName(cuentaActiva)}
                     </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-xs sm:text-sm font-black text-gray-900 dark:text-white lya:text-lya-text">
-                          {promoFiltro.name || 'Promoción Activa'}
-                        </h4>
-                        <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md bg-white/80 dark:bg-gray-900/60 lya:bg-lya-surface text-gray-700 dark:text-gray-200 lya:text-lya-text border border-black/5">
-                          {isFilteredPromoCombinable ? '🔗 Combinable en la misma cuenta' : '🎯 Producto único'}
-                        </span>
-                      </div>
-                      <p className="text-[11px] sm:text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 mt-0.5 leading-relaxed text-justify">
-                        {isFilteredPromoCombinable
-                          ? 'Todos estos productos tienen el mismo color de etiqueta: puedes mezclarlos dentro de la misma cuenta para completar la promo.'
-                          : getPromoRuleDescription(promoFiltro)}
-                      </p>
-                    </div>
-                  </div>
-
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-xl bg-white/90 dark:bg-gray-900/70 lya:bg-lya-surface text-gray-700 dark:text-gray-300 lya:text-lya-text text-[11px] font-black border border-emerald-200 dark:border-emerald-800/50">
+                      Faltan ${Math.max(0, Number(ticketPromoStatus.primary.minTicketAmount || ticketPromoStatus.primary.min_ticket_amount || 0) - activeAccountPhysicalSubtotal).toFixed(2)} en {parseAccountName(cuentaActiva)}
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setPromoFiltro(null)}
-                    className="self-end sm:self-center px-3.5 py-2 rounded-xl bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 md:hover:bg-gray-100 dark:md:hover:bg-gray-700 active:scale-95 flex items-center gap-1.5 shrink-0 shadow-sm transition-all"
+                    onClick={() => setShowPromoGuide(true)}
+                    className="px-2.5 py-1 rounded-xl bg-emerald-600/10 dark:bg-emerald-500/15 text-[11px] font-black text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 md:hover:bg-emerald-600/20 transition-colors leading-normal"
                   >
-                    <X size={14} strokeWidth={2.5} />
-                    Ver todo el menú
+                    Ver reglas
                   </button>
                 </div>
-              </motion.div>
-            )}
-
-            <div
-              key={`grid-${categoriaActiva}-${promoFiltro?.id || 'all'}`}
-              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
-            >
-              {filteredProducts.map((product, idx) => {
-                const currentCartQty = activeCart
-                  .filter(item => item.id === product.id && !item.enviadoCocina && !item.isAutoPromo)
-                  .reduce((acc, item) => acc + item.qty, 0);
-
-                return (
-                  <ProductCard 
-                    key={product.id} 
-                    index={idx}
-                    product={product} 
-                    activePromotions={activePromotions}
-                    isLocked={isAccountLocked}
-                    cartQty={currentCartQty} 
-                    onLimitReached={(stock) => showToast(`Límite en carrito: Solo quedan ${stock} en stock.`, 'warning')} 
-                    onClick={handleProductCardSelect} 
-                    onPromoClick={handleTogglePromoFilter}
-                    isPromoFiltered={!!promoFiltro}
-                    onQuickAdd={(p, customizations) => {
-                      if (customizations) {
-                        addToCart({ 
-                          ...p, 
-                          precioFinal: customizations.precioFinal, 
-                          detalles: customizations.detalles,
-                          isTakeaway: customizations.isTakeaway || p.isTakeaway 
-                        });
-                      } else {
-                        addToCart(p);
-                      }
-                    }} 
-                  />
-                );
-              })}
+              </div>
             </div>
+          )}
+
+          {promoFiltro && activeFilterColorScheme && (
+            <motion.div
+              key={`banner-${promoFiltro.id}`}
+              initial={{ opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="mb-4 shrink-0"
+            >
+              <div className={`p-3.5 sm:p-4 rounded-[1.5rem] border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm ${activeFilterColorScheme.bannerBg}`}>
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  <span className={`px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shrink-0 shadow-sm ${activeFilterColorScheme.badge}`}>
+                    {isFilteredPromoCombinable ? <Layers size={13} strokeWidth={2.5} /> : <Tag size={13} strokeWidth={2.5} />}
+                    {getShortPromoLabel(promoFiltro)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-xs sm:text-sm font-black text-gray-900 dark:text-white lya:text-lya-text">
+                        {promoFiltro.name || 'Promoción Activa'}
+                      </h4>
+                      <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md bg-white/80 dark:bg-gray-900/60 lya:bg-lya-surface text-gray-700 dark:text-gray-200 lya:text-lya-text border border-black/5">
+                        {isFilteredPromoCombinable ? '🔗 Combinable en la misma cuenta' : '🎯 Producto único'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] sm:text-xs font-bold text-gray-600 dark:text-gray-300 lya:text-lya-text/80 mt-0.5 leading-relaxed text-justify">
+                      {isFilteredPromoCombinable
+                        ? 'Todos estos productos tienen el mismo color de etiqueta: puedes mezclarlos dentro de la misma cuenta para completar la promo.'
+                        : getPromoRuleDescription(promoFiltro)}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPromoFiltro(null)}
+                  className="self-end sm:self-center px-3.5 py-2 rounded-xl bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-700 dark:text-gray-200 lya:text-lya-text text-xs font-black border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 md:hover:bg-gray-100 dark:md:hover:bg-gray-700 active:scale-95 flex items-center gap-1.5 shrink-0 shadow-sm transition-all"
+                >
+                  <X size={14} strokeWidth={2.5} />
+                  Ver todo el menú
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          <div
+            key={`grid-${categoriaActiva}-${promoFiltro?.id || 'all'}`}
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"
+          >
+            {filteredProducts.map((product, idx) => {
+              const currentCartQty = activeCart
+                .filter(item => item.id === product.id && !item.enviadoCocina && !item.isAutoPromo)
+                .reduce((acc, item) => acc + item.qty, 0);
+
+              return (
+                <ProductCard
+                  key={product.id}
+                  index={idx}
+                  product={product}
+                  activePromotions={activePromotions}
+                  isLocked={isAccountLocked}
+                  cartQty={currentCartQty}
+                  onLimitReached={(stock) => showToast(`Límite en carrito: Solo quedan ${stock} en stock.`, 'warning')}
+                  onClick={handleProductCardSelect}
+                  onPromoClick={handleTogglePromoFilter}
+                  isPromoFiltered={!!promoFiltro}
+                  onQuickAdd={(p, customizations) => {
+                    if (customizations) {
+                      addToCart({
+                        ...p,
+                        precioFinal: customizations.precioFinal,
+                        detalles: customizations.detalles,
+                        isTakeaway: customizations.isTakeaway || p.isTakeaway
+                      });
+                    } else {
+                      addToCart(p);
+                    }
+                  }}
+                />
+              );
+            })}
+          </div>
         </div>
       </div>
 
       <div className={`hidden md:flex w-96 border-l border-gray-100 dark:border-gray-800 lya:border-lya-border/40 bg-white dark:bg-gray-900 lya:bg-lya-surface h-full shadow-2xl z-20 flex-col transition-colors shrink-0 overflow-hidden ${!isMenuLoaded ? 'pointer-events-none' : ''}`}>
         <div className="p-5 bg-orange-50/50 dark:bg-orange-900/10 lya:bg-lya-primary/5 border-b border-orange-100 dark:border-orange-900/30 lya:border-lya-primary/20 flex justify-between items-start transition-colors shrink-0">
-           <div>
-              <HeaderTitle />
-              <p className="text-xs text-orange-600 dark:text-orange-400 lya:text-lya-primary mt-1 font-bold tracking-wide uppercase">
-                {isVitrina ? 'Cobro Inmediato' : (isLlevar ? 'Venta para Llevar' : 'Consumo en Salón')}
-              </p>
-           </div>
+          <div>
+            <HeaderTitle />
+            <p className="text-xs text-orange-600 dark:text-orange-400 lya:text-lya-primary mt-1 font-bold tracking-wide uppercase">
+              {isVitrina ? 'Cobro Inmediato' : (isLlevar ? 'Venta para Llevar' : 'Consumo en Salón')}
+            </p>
+          </div>
         </div>
         <div className="flex-1 overflow-hidden h-full flex flex-col">
           <TicketSidebar {...sidebarProps} />
@@ -1063,10 +1135,10 @@ export const PosModal = ({
       <AnimatePresence>
         {isMobileCartOpen && (
           <motion.div
-            initial={{ y: "100%" }}
+            initial={{ y: '100%' }}
             animate={{ y: 0 }}
-            exit={{ y: "100%" }}
-            transition={{ type: "spring", damping: 26, stiffness: 220 }}
+            exit={{ y: '100%' }}
+            transition={{ type: 'spring', damping: 26, stiffness: 220 }}
             className="md:hidden absolute inset-0 z-[100] bg-white dark:bg-gray-900 lya:bg-lya-surface flex flex-col shadow-2xl overflow-hidden"
           >
             <div className="p-4 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg flex items-center justify-between border-b border-gray-200 dark:border-gray-700 lya:border-lya-border/40 shadow-sm z-10 shrink-0">
@@ -1326,7 +1398,7 @@ export const PosModal = ({
       <AnimatePresence>
         {pendingPromoReward && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -1339,8 +1411,8 @@ export const PosModal = ({
                 <div>
                   <h3 className="text-xl font-black text-gray-800 dark:text-white lya:text-lya-text tracking-tight">¡Promoción Desbloqueada!</h3>
                   <p className="text-sm font-bold text-gray-500 dark:text-gray-400 lya:text-lya-text/60">
-                    {pendingPromoReward.discountValue === 0 || pendingPromoReward.discountValue === undefined 
-                      ? 'Elige tu producto GRATIS (Base)' 
+                    {pendingPromoReward.discountValue === 0 || pendingPromoReward.discountValue === undefined
+                      ? 'Elige tu producto GRATIS (Base)'
                       : `Elige tu recompensa a $${pendingPromoReward.discountValue.toFixed(2)}`
                     }
                   </p>
@@ -1367,9 +1439,9 @@ export const PosModal = ({
                         className="flex flex-col items-center justify-center p-3 bg-gray-50 dark:bg-gray-800 lya:bg-lya-bg rounded-[1.5rem] border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 md:hover:border-emerald-400 dark:md:hover:border-emerald-500 transition-all outline-none group"
                       >
                         {pImage ? (
-                          <img 
-                            src={pImage} 
-                            alt={pName} 
+                          <img
+                            src={pImage}
+                            alt={pName}
                             className="w-14 h-14 rounded-full object-cover mb-2 border border-gray-200 dark:border-gray-700 shadow-sm"
                           />
                         ) : (
@@ -1377,7 +1449,7 @@ export const PosModal = ({
                             <Gift size={24} className="text-gray-400 dark:text-gray-500" />
                           </div>
                         )}
-                        
+
                         <span className="text-[11px] sm:text-xs font-black text-gray-800 dark:text-white lya:text-lya-text text-center line-clamp-2 w-full leading-tight">
                           {pName}
                         </span>
@@ -1389,7 +1461,7 @@ export const PosModal = ({
                   })}
               </div>
 
-              <motion.button 
+              <motion.button
                 whileTap={{ scale: 0.95 }}
                 onClick={() => setPendingPromoReward(null)}
                 className="w-full py-4 bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/30 text-gray-600 dark:text-gray-300 lya:text-lya-text font-black rounded-2xl md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors outline-none"
@@ -1404,7 +1476,7 @@ export const PosModal = ({
       <AnimatePresence>
         {promoWarning?.isOpen && (
           <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm">
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -1423,14 +1495,14 @@ export const PosModal = ({
                 {promoWarning.message}
               </p>
               <div className="flex w-full gap-3">
-                <motion.button 
+                <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={cancelPromoRupture}
                   className="flex-1 py-3.5 bg-gray-100 dark:bg-gray-800 lya:bg-lya-border/30 text-gray-600 dark:text-gray-300 lya:text-lya-text font-black rounded-2xl md:hover:bg-gray-200 dark:md:hover:bg-gray-700 transition-colors outline-none"
                 >
                   Cancelar
                 </motion.button>
-                <motion.button 
+                <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={confirmPromoRupture}
                   className="flex-1 py-3.5 bg-orange-500 dark:bg-orange-600 lya:bg-lya-primary text-white lya:text-lya-surface font-black rounded-2xl md:hover:bg-orange-600 dark:md:hover:bg-orange-500 lya:md:hover:bg-lya-primary/90 transition-colors shadow-lg shadow-orange-500/30 dark:shadow-orange-900/40 lya:shadow-lya-primary/30 outline-none"
@@ -1443,28 +1515,28 @@ export const PosModal = ({
         )}
       </AnimatePresence>
 
-      <TicketPreviewModal 
-        isOpen={!!previewTicketData} 
-        onClose={() => setPreviewTicketData(null)} 
-        cart={activeCart} 
-        mesa={mesa} 
-        cuentaName={previewTicketData?.cuentaName} 
+      <TicketPreviewModal
+        isOpen={!!previewTicketData}
+        onClose={() => setPreviewTicketData(null)}
+        cart={activeCart}
+        mesa={mesa}
+        cuentaName={previewTicketData?.cuentaName}
         telefonoPredeterminado={previewTicketData?.telefono}
-        onConfirmPrint={executeRealPrint} 
-        onSendWhatsApp={handleSendWhatsAppTicket} 
+        onConfirmPrint={executeRealPrint}
+        onSendWhatsApp={handleSendWhatsAppTicket}
         userName={nombreCajero}
         cuentasPagadasReales={cuentasPagadasReales}
-        cuentasTelefonos={cuentasTelefonos} 
+        cuentasTelefonos={cuentasTelefonos}
       />
 
       <AnimatePresence>
         {localToast && (
           <div className="fixed top-8 left-0 right-0 z-[9999] flex justify-center pointer-events-none px-4">
-            <motion.div 
-              initial={{ opacity: 0, y: 10 }} 
-              animate={{ opacity: 1, y: 0 }} 
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: -10 }}
-              transition={{ duration: 0.4, ease: "easeOut" }}
+              transition={{ duration: 0.4, ease: 'easeOut' }}
               className={`bg-white/95 dark:bg-gray-900/95 lya:bg-lya-surface/95 backdrop-blur-xl text-gray-800 dark:text-white lya:text-lya-text px-5 py-3 rounded-full shadow-2xl flex items-center justify-center gap-3 font-semibold tracking-tight border pointer-events-auto transition-colors max-w-md w-full sm:w-auto text-center ${
                 localToast.type === 'success' ? 'border-emerald-200/50 dark:border-emerald-900/30 lya:border-lya-primary/30' :
                 localToast.type === 'warning' ? 'border-amber-200/50 dark:border-amber-900/30 lya:border-amber-500/30' :
@@ -1488,27 +1560,27 @@ export const PosModal = ({
         {(isSuccess && !isVitrina) && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[9990]"><SuccessScreen /></motion.div>}
         {paymentSuccessData && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[9990]"><SuccessScreen title={paymentSuccessData.title} message={paymentSuccessData.message} /></motion.div>}
         {selectedProduct && <ProductOptionsModal product={selectedProduct} isVitrina={isVitrina} isLlevar={isLlevar} onClose={() => setSelectedProduct(null)} onConfirm={handleConfirmOption} />}
-        
+
         {showCheckout && (
-          <CheckoutModal 
-            isOpen={showCheckout} 
-            onClose={() => setShowCheckout(false)} 
-            total={total} 
-            initialTarget={checkoutTarget} 
-            cuentasResumen={cleanCuentasDisponibles.map(n => ({nombre: n, subtotal: getSubtotalByCuenta(n)})).filter(c => c.subtotal > 0)} 
-            onConfirmPayment={handleFinalizePayment} 
+          <CheckoutModal
+            isOpen={showCheckout}
+            onClose={() => setShowCheckout(false)}
+            total={total}
+            initialTarget={checkoutTarget}
+            cuentasResumen={cleanCuentasDisponibles.map(n => ({ nombre: n, subtotal: getSubtotalByCuenta(n) })).filter(c => c.subtotal > 0)}
+            onConfirmPayment={handleFinalizePayment}
             orderType={isVitrina ? 'mostrador' : isLlevar ? 'llevar' : 'salon'}
             validateAllDelivered={validateAllDelivered}
           />
         )}
 
         {showOpcionesMesa && (
-          <OpcionesMesaModal 
-            isOpen={showOpcionesMesa} 
-            onClose={() => setShowOpcionesMesa(false)} 
-            mesa={mesa} 
-            todasLasMesas={todasLasMesas} 
-            onUnir={(origen, destino) => { setShowOpcionesMesa(false); onUnirMesas(origen, destino); }} 
+          <OpcionesMesaModal
+            isOpen={showOpcionesMesa}
+            onClose={() => setShowOpcionesMesa(false)}
+            mesa={mesa}
+            todasLasMesas={todasLasMesas}
+            onUnir={(origen, destino) => { setShowOpcionesMesa(false); onUnirMesas(origen, destino); }}
           />
         )}
       </AnimatePresence>
@@ -1527,7 +1599,7 @@ export const PosModal = ({
               initial={{ scale: 0.92, opacity: 0, y: 12 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 25 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 25 }}
               className="bg-white dark:bg-gray-900 lya:bg-lya-surface rounded-[2.5rem] p-8 md:p-10 w-full max-w-sm shadow-2xl flex flex-col items-center border border-gray-100 dark:border-gray-800 lya:border-lya-border/40 text-center"
             >
               {closingOverlay.status === 'loading' ? (
@@ -1538,7 +1610,7 @@ export const PosModal = ({
                 <motion.div
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  transition={{ type: "spring", stiffness: 220, damping: 16 }}
+                  transition={{ type: 'spring', stiffness: 220, damping: 16 }}
                   className="w-24 h-24 bg-emerald-50 dark:bg-emerald-500/10 lya:bg-lya-primary/10 text-emerald-500 lya:text-lya-primary rounded-full flex items-center justify-center shadow-inner mb-6 border border-emerald-100 dark:border-emerald-800/30 lya:border-lya-primary/20"
                 >
                   <Check size={48} strokeWidth={3} />

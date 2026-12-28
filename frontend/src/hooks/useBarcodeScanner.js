@@ -9,7 +9,8 @@ export const useBarcodeScanner = ({
   enabled = true,
   onScan,
   minLength = 3,
-  maxIntervalMs = 80,
+  maxIntervalMs = 100,
+  normalizeLayout = true,
 }) => {
   const onScanRef = useRef(onScan);
   const bufferRef = useRef('');
@@ -23,7 +24,11 @@ export const useBarcodeScanner = ({
   useEffect(() => {
     if (!enabled) {
       bufferRef.current = '';
-      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+      lastKeyTimeRef.current = 0;
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
       return;
     }
 
@@ -36,8 +41,30 @@ export const useBarcodeScanner = ({
       }
     };
 
+    const resolveChar = (e) => {
+      if (!normalizeLayout) return e.key;
+
+      // Corrige el mapeo clásico de lectores HID en teclado US sobre Windows en español:
+      // la tecla física Minus (-) llega como "'" y Shift+Minus (_) llega como "?"
+      if (e.code === 'Minus') {
+        return e.shiftKey ? '_' : '-';
+      }
+      if (e.key === "'" || e.key === '´') {
+        return '-';
+      }
+      return e.key;
+    };
+
+    const enterMaxDelay = Math.max(260, maxIntervalMs * 3);
+
     const handleKeyDown = (e) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      // Evita falsos escaneos si el usuario mantiene una tecla presionada
+      if (e.repeat) {
+        clearBuffer();
+        return;
+      }
 
       // No interferir si el usuario está escribiendo en cualquier campo de texto
       const target = e.target;
@@ -57,7 +84,7 @@ export const useBarcodeScanner = ({
 
       if (e.key === 'Enter' || e.key === 'Tab') {
         const scanned = bufferRef.current.trim();
-        if (scanned.length >= minLength && delta <= maxIntervalMs * 2) {
+        if (scanned.length >= minLength && delta <= enterMaxDelay) {
           e.preventDefault();
           e.stopPropagation();
           clearBuffer();
@@ -75,14 +102,15 @@ export const useBarcodeScanner = ({
         bufferRef.current = '';
       }
 
-      bufferRef.current += e.key;
+      bufferRef.current += resolveChar(e);
       lastKeyTimeRef.current = now;
 
       if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
       resetTimerRef.current = setTimeout(() => {
         bufferRef.current = '';
         lastKeyTimeRef.current = 0;
-      }, Math.max(220, maxIntervalMs * 3));
+        resetTimerRef.current = null;
+      }, enterMaxDelay + 40);
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
@@ -90,5 +118,5 @@ export const useBarcodeScanner = ({
       window.removeEventListener('keydown', handleKeyDown, true);
       clearBuffer();
     };
-  }, [enabled, minLength, maxIntervalMs]);
+  }, [enabled, minLength, maxIntervalMs, normalizeLayout]);
 };

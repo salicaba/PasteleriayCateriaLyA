@@ -1,20 +1,37 @@
+// frontend/src/modules/admin/views/settings-tabs/HardwareTab.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Printer, Wifi, Usb, RefreshCw, AlertCircle, Barcode, Keyboard, Loader2, Power, PowerOff, Check } from 'lucide-react';
+import {
+  Printer,
+  Wifi,
+  Usb,
+  RefreshCw,
+  AlertCircle,
+  Barcode,
+  Keyboard,
+  Loader2,
+  Power,
+  PowerOff,
+  Check,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
 import client from '../../../../api/client';
 import { socket } from '../../../../api/socket';
 import { CustomSelectDropdown } from '../../../../components/CustomSelectDropdown';
+import { useBarcodeScanner } from '../../../../hooks/useBarcodeScanner';
 
 export const HardwareTab = ({ showNotification, globalScroll }) => {
   // 🔥 Añadimos "enabled" por defecto en false
   const [printerConfig, setPrinterConfig] = useState({ enabled: false, type: 'usb', interface: '' });
-  const [barcodeConfig, setBarcodeConfig] = useState({ autoAdd: true }); 
-  const [lastScanned, setLastScanned] = useState(''); 
+  const [barcodeConfig, setBarcodeConfig] = useState({ autoAdd: true });
+  const [testInputValue, setTestInputValue] = useState('');
+  const [scanResult, setScanResult] = useState(null);
 
   const [isScanning, setIsScanning] = useState(false);
   const [isTestingPrint, setIsTestingPrint] = useState(false);
   const [detectedPorts, setDetectedPorts] = useState([]);
-  const [printerStatus, setPrinterStatus] = useState('unknown'); 
+  const [printerStatus, setPrinterStatus] = useState('unknown');
 
   // 🔥 Estado discreto de autoguardado ('idle' | 'saving' | 'saved' | 'error')
   const [saveStatus, setSaveStatus] = useState('idle');
@@ -28,13 +45,53 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
   // Refs para autoguardado sin condiciones de carrera ni bucles de socket
   const latestConfigRef = useRef({
     printer_config: { enabled: false, type: 'usb', interface: '' },
-    barcode_config: { autoAdd: true }
+    barcode_config: { autoAdd: true },
   });
   const debounceTimerRef = useRef(null);
   const savedBadgeTimerRef = useRef(null);
   const isSavingRef = useRef(false);
   const needsResaveRef = useRef(false);
   const isMountedRef = useRef(true);
+
+  // 🔫 Prueba real del hook global (sin necesidad de hacer clic en el input)
+  useBarcodeScanner({
+    enabled: !fetching,
+    onScan: (scannedCode) => {
+      setScanResult({
+        code: scannedCode,
+        rawCode: scannedCode,
+        source: 'global',
+        normalizedDash: false,
+        at: new Date().toLocaleTimeString('es-MX', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      });
+    },
+  });
+
+  const handleTestInputKeyDown = (e) => {
+    if (e.key !== 'Enter' && e.key !== 'Tab') return;
+    const raw = testInputValue.trim();
+    if (!raw) return;
+
+    e.preventDefault();
+    const normalized = raw.replace(/['´]/g, '-');
+
+    setScanResult({
+      code: normalized,
+      rawCode: raw,
+      source: 'input',
+      normalizedDash: normalized !== raw,
+      at: new Date().toLocaleTimeString('es-MX', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    });
+    setTestInputValue('');
+  };
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -50,7 +107,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
         persistHardwareConfig();
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 🔥 SINCRONIZACIÓN EN TIEMPO REAL VÍA SOCKET.IO (Anti-bucle y sin pisar edición local)
@@ -86,7 +143,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
       if (printerChanged || barcodeChanged) {
         latestConfigRef.current = {
           printer_config: nextPrinter,
-          barcode_config: nextBarcode
+          barcode_config: nextBarcode,
         };
         if (printerChanged) {
           setPrinterConfig(nextPrinter);
@@ -115,7 +172,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
       socket.off('config:update', handleConfigUpdate);
       socket.off('connect', handleReconnect);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchHardwareConfig = async (isInitialLoad = true) => {
@@ -132,14 +189,14 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
 
         latestConfigRef.current = {
           printer_config: nextPrinter,
-          barcode_config: nextBarcode
+          barcode_config: nextBarcode,
         };
         setPrinterConfig(nextPrinter);
         setBarcodeConfig(nextBarcode);
       }
     } catch (err) {
       if (isInitialLoad) {
-        showNotification('error', "Error al obtener la configuración de hardware");
+        showNotification('error', 'Error al obtener la configuración de hardware');
       }
     } finally {
       if (isInitialLoad) setFetching(false);
@@ -161,14 +218,14 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
         needsResaveRef.current = false;
         const snapshot = {
           printer_config: { ...latestConfigRef.current.printer_config },
-          barcode_config: { ...latestConfigRef.current.barcode_config }
+          barcode_config: { ...latestConfigRef.current.barcode_config },
         };
 
         const current = await client.get('/settings');
         const payload = {
           ...current.data,
           printer_config: snapshot.printer_config,
-          barcode_config: snapshot.barcode_config
+          barcode_config: snapshot.barcode_config,
         };
 
         await client.put('/settings', payload);
@@ -185,7 +242,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
     } catch (e) {
       if (isMountedRef.current) {
         setSaveStatus('error');
-        showNotification('error', "Error de base de datos al guardar ajustes");
+        showNotification('error', 'Error de base de datos al guardar ajustes');
       }
     } finally {
       isSavingRef.current = false;
@@ -220,7 +277,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
     const nextPrinter = { ...latestConfigRef.current.printer_config, ...patch };
     latestConfigRef.current = {
       ...latestConfigRef.current,
-      printer_config: nextPrinter
+      printer_config: nextPrinter,
     };
     setPrinterConfig(nextPrinter);
     scheduleAutoSave(debounce);
@@ -230,7 +287,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
     const nextBarcode = { ...latestConfigRef.current.barcode_config, ...patch };
     latestConfigRef.current = {
       ...latestConfigRef.current,
-      barcode_config: nextBarcode
+      barcode_config: nextBarcode,
     };
     setBarcodeConfig(nextBarcode);
     scheduleAutoSave(false);
@@ -243,13 +300,13 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
       const response = await client.get('/hardware/scan-printers');
       if (response.data && response.data.ports) {
         setDetectedPorts(response.data.ports);
-        showNotification('success', "Puertos de hardware analizados");
+        showNotification('success', 'Puertos de hardware analizados');
       } else {
         setDetectedPorts(['USB001', 'COM3', '/dev/usb/lp0']);
       }
     } catch (e) {
       setDetectedPorts(['USB001', 'COM3']);
-      showNotification('error', "Mostrando puertos por defecto");
+      showNotification('error', 'Mostrando puertos por defecto');
     } finally {
       setIsScanning(false);
     }
@@ -257,15 +314,15 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
 
   const handleTestPrint = async () => {
     flushPendingSave();
-    if (!printerConfig.interface) return showNotification('error', "Falta especificar la interfaz.");
+    if (!printerConfig.interface) return showNotification('error', 'Falta especificar la interfaz.');
     setIsTestingPrint(true);
     setPrinterStatus('unknown');
     try {
       await client.post('/hardware/print-test', printerConfig);
-      showNotification('success', "Ticket de prueba impreso en miniprinter");
-      setPrinterStatus('online'); 
+      showNotification('success', 'Ticket de prueba impreso en miniprinter');
+      setPrinterStatus('online');
     } catch (e) {
-      showNotification('error', "La impresora no respondió");
+      showNotification('error', 'La impresora no respondió');
       setPrinterStatus('offline');
     } finally {
       setIsTestingPrint(false);
@@ -277,7 +334,7 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
       <div className="h-full w-full flex-1 flex flex-col items-center justify-center">
         <motion.div
           animate={{ scale: [0.9, 1.1, 0.9], opacity: [0.5, 1, 0.5] }}
-          transition={{ repeat: Infinity, duration: 1.5, ease: "easeInOut" }}
+          transition={{ repeat: Infinity, duration: 1.5, ease: 'easeInOut' }}
           className="w-24 h-24 bg-white dark:bg-gray-800 rounded-[2rem] shadow-xl flex items-center justify-center mb-6 border border-gray-100 dark:border-gray-700 lya:border-lya-border/40"
         >
           <Printer size={40} className="text-emerald-500 lya:text-lya-primary" />
@@ -293,16 +350,19 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
   }
 
   return (
-    <motion.div 
+    <motion.div
       layout="position"
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -15 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
       className={`flex flex-col w-full ${globalScroll ? 'space-y-6' : 'h-full overflow-hidden'}`}
     >
-      
-      <div className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-center justify-between gap-4 ${globalScroll ? '' : 'mb-6 z-10'}`}>
+      <div
+        className={`shrink-0 bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-5 sm:p-6 shadow-sm border border-gray-100 dark:border-gray-700 lya:border-lya-border/30 flex flex-col sm:flex-row items-center sm:items-center justify-between gap-4 ${
+          globalScroll ? '' : 'mb-6 z-10'
+        }`}
+      >
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 flex-1 min-w-0">
           <div className="bg-gray-900 dark:bg-gray-700 lya:bg-lya-primary p-4 rounded-[1.5rem] text-white shadow-lg shrink-0">
             <Printer size={32} />
@@ -376,9 +436,12 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
         </div>
       </div>
 
-      <div className={`flex-1 w-full relative flex flex-col ${globalScroll ? 'space-y-6' : 'overflow-y-auto custom-scrollbar pr-1 sm:pr-2 pb-4 space-y-6'}`}>
+      <div
+        className={`flex-1 w-full relative flex flex-col ${
+          globalScroll ? 'space-y-6' : 'overflow-y-auto custom-scrollbar pr-1 sm:pr-2 pb-4 space-y-6'
+        }`}
+      >
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 flex-1">
-          
           {/* SECCIÓN IMPRESORA */}
           <section className="bg-white dark:bg-gray-800 lya:bg-lya-surface rounded-[2.5rem] p-8 shadow-xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 flex flex-col h-full">
             <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-50 dark:border-gray-700 lya:border-lya-border/20">
@@ -408,17 +471,23 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
             </div>
 
             {/* 🔥 TOGGLE NEO-BENTO PARA ENCENDER/APAGAR IMPRESORA */}
-            <motion.button 
+            <motion.button
               whileTap={{ scale: 0.98 }}
-              onClick={() => updatePrinterConfig({ enabled: !printerConfig.enabled })} 
+              onClick={() => updatePrinterConfig({ enabled: !printerConfig.enabled })}
               className={`w-full flex items-center justify-between px-6 py-5 rounded-3xl border transition-all duration-300 outline-none ${
-                printerConfig.enabled 
-                  ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-400 lya:bg-lya-primary/10 lya:border-lya-primary/30 lya:text-lya-primary shadow-sm' 
+                printerConfig.enabled
+                  ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-400 lya:bg-lya-primary/10 lya:border-lya-primary/30 lya:text-lya-primary shadow-sm'
                   : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 lya:bg-lya-bg lya:border-lya-border/40'
               }`}
             >
               <div className="flex items-center gap-4">
-                <div className={`p-2 rounded-full ${printerConfig.enabled ? 'bg-emerald-200/50 dark:bg-emerald-800/50 lya:bg-lya-primary/20' : 'bg-gray-200 dark:bg-gray-800'}`}>
+                <div
+                  className={`p-2 rounded-full ${
+                    printerConfig.enabled
+                      ? 'bg-emerald-200/50 dark:bg-emerald-800/50 lya:bg-lya-primary/20'
+                      : 'bg-gray-200 dark:bg-gray-800'
+                  }`}
+                >
                   {printerConfig.enabled ? <Power size={20} /> : <PowerOff size={20} />}
                 </div>
                 <div className="flex flex-col text-left">
@@ -426,12 +495,16 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
                   <span className="text-xs font-medium opacity-80">Habilita la impresión de tickets</span>
                 </div>
               </div>
-              <div className={`w-14 h-8 rounded-full flex items-center p-1 transition-colors duration-300 ${printerConfig.enabled ? 'bg-emerald-500 lya:bg-lya-primary' : 'bg-gray-300 dark:bg-gray-600'}`}>
-                <motion.div 
+              <div
+                className={`w-14 h-8 rounded-full flex items-center p-1 transition-colors duration-300 ${
+                  printerConfig.enabled ? 'bg-emerald-500 lya:bg-lya-primary' : 'bg-gray-300 dark:bg-gray-600'
+                }`}
+              >
+                <motion.div
                   layout
                   className="w-6 h-6 rounded-full bg-white shadow-md"
                   animate={{ x: printerConfig.enabled ? 24 : 0 }}
-                  transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
                 />
               </div>
             </motion.button>
@@ -443,33 +516,41 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
                   initial={{ opacity: 0, height: 0, marginTop: 0 }}
                   animate={{ opacity: 1, height: 'auto', marginTop: 24 }}
                   exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
                   className="space-y-6 overflow-hidden"
                 >
                   <div>
-                    <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-2">Medio de Conexión</label>
+                    <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-2">
+                      Medio de Conexión
+                    </label>
                     <div className="flex bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl p-1.5 border border-gray-100 dark:border-gray-700/50 lya:border-lya-border/40">
-                      <motion.button 
+                      <motion.button
                         whileTap={{ scale: 0.95 }}
-                        onClick={() => { updatePrinterConfig({ type: 'usb' }); setPrinterStatus('unknown'); }} 
+                        onClick={() => {
+                          updatePrinterConfig({ type: 'usb' });
+                          setPrinterStatus('unknown');
+                        }}
                         className={`flex-1 flex items-center justify-center gap-2 py-3 text-sm font-bold rounded-[1rem] transition-all outline-none ${
-                          printerConfig.type === 'usb' 
-                            ? 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-primary shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40' 
+                          printerConfig.type === 'usb'
+                            ? 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-primary shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40'
                             : 'text-gray-500 dark:text-gray-400 md:hover:text-gray-700 dark:md:hover:text-gray-200'
                         }`}
                       >
-                        <Usb size={18}/> Cable USB
+                        <Usb size={18} /> Cable USB
                       </motion.button>
-                      <motion.button 
+                      <motion.button
                         whileTap={{ scale: 0.95 }}
-                        onClick={() => { updatePrinterConfig({ type: 'network' }); setPrinterStatus('unknown'); }} 
+                        onClick={() => {
+                          updatePrinterConfig({ type: 'network' });
+                          setPrinterStatus('unknown');
+                        }}
                         className={`flex-1 flex items-center justify-center gap-2 py-3 text-sm font-bold rounded-[1rem] transition-all outline-none ${
-                          printerConfig.type === 'network' 
-                            ? 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-primary shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40' 
+                          printerConfig.type === 'network'
+                            ? 'bg-white dark:bg-gray-800 lya:bg-lya-surface text-gray-900 dark:text-white lya:text-lya-primary shadow-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40'
                             : 'text-gray-500 dark:text-gray-400 md:hover:text-gray-700 dark:md:hover:text-gray-200'
                         }`}
                       >
-                        <Wifi size={18}/> Red / LAN
+                        <Wifi size={18} /> Red / LAN
                       </motion.button>
                     </div>
                   </div>
@@ -491,40 +572,51 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
                           className="flex-1"
                         />
                       ) : (
-                        <input 
-                          type="text" 
-                          value={printerConfig.interface} 
-                          onChange={e => { updatePrinterConfig({ interface: e.target.value }, { debounce: true }); setPrinterStatus('unknown'); }} 
+                        <input
+                          type="text"
+                          value={printerConfig.interface}
+                          onChange={(e) => {
+                            updatePrinterConfig({ interface: e.target.value }, { debounce: true });
+                            setPrinterStatus('unknown');
+                          }}
                           onBlur={flushPendingSave}
-                          placeholder={printerConfig.type === 'network' ? "Ej. 192.168.1.100" : "Ingresa puerto o escanea"} 
-                          className="flex-1 px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-emerald-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm font-mono" 
+                          placeholder={printerConfig.type === 'network' ? 'Ej. 192.168.1.100' : 'Ingresa puerto o escanea'}
+                          className="flex-1 px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-emerald-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm font-mono"
                         />
                       )}
                       {printerConfig.type === 'usb' && (
-                        <motion.button 
+                        <motion.button
                           whileTap={!isScanning ? { scale: 0.95 } : {}}
-                          onClick={scanPrinters} 
-                          disabled={isScanning} 
+                          onClick={scanPrinters}
+                          disabled={isScanning}
                           title="Escanear Puertos"
                           className="px-5 bg-gray-100 md:hover:bg-gray-200 dark:bg-gray-700 dark:md:hover:bg-gray-600 lya:bg-lya-primary/10 lya:md:hover:bg-lya-primary/20 lya:text-lya-primary rounded-2xl font-bold flex items-center justify-center transition-all disabled:opacity-50 disabled:cursor-not-allowed border border-transparent lya:border-lya-primary/20 outline-none"
                         >
-                          {isScanning ? <Loader2 className="animate-spin text-gray-500 lya:text-lya-primary" size={24}/> : <RefreshCw size={24} className="text-gray-600 dark:text-gray-300 lya:text-lya-primary" />}
+                          {isScanning ? (
+                            <Loader2 className="animate-spin text-gray-500 lya:text-lya-primary" size={24} />
+                          ) : (
+                            <RefreshCw size={24} className="text-gray-600 dark:text-gray-300 lya:text-lya-primary" />
+                          )}
                         </motion.button>
                       )}
                     </div>
                   </div>
 
                   <div className="pt-2">
-                    <motion.button 
+                    <motion.button
                       whileTap={!isTestingPrint && printerConfig.interface ? { scale: 0.95 } : {}}
-                      onClick={handleTestPrint} 
-                      disabled={isTestingPrint || !printerConfig.interface} 
+                      onClick={handleTestPrint}
+                      disabled={isTestingPrint || !printerConfig.interface}
                       className="w-full py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg text-gray-700 dark:text-gray-300 lya:text-lya-text font-bold rounded-2xl md:hover:bg-gray-100 dark:md:hover:bg-gray-700 transition-all flex items-center justify-center gap-2 text-sm border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 disabled:opacity-50 disabled:cursor-not-allowed outline-none"
                     >
                       {isTestingPrint ? (
-                        <><Loader2 className="animate-spin" size={18}/> Enviando impresión...</>
+                        <>
+                          <Loader2 className="animate-spin" size={18} /> Enviando impresión...
+                        </>
                       ) : (
-                        <><Printer size={18}/> Realizar Prueba de Conexión</>
+                        <>
+                          <Printer size={18} /> Realizar Prueba de Conexión
+                        </>
                       )}
                     </motion.button>
                   </div>
@@ -553,37 +645,92 @@ export const HardwareTab = ({ showNotification, globalScroll }) => {
 
             <div className="space-y-6">
               <div>
-                <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-2">Comportamiento en POS</label>
-                <motion.button 
+                <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-2">
+                  Comportamiento en POS
+                </label>
+                <motion.button
                   whileTap={{ scale: 0.98 }}
-                  onClick={() => updateBarcodeConfig({ autoAdd: !barcodeConfig.autoAdd })} 
+                  onClick={() => updateBarcodeConfig({ autoAdd: !barcodeConfig.autoAdd })}
                   className={`w-full flex items-center justify-between px-6 py-4 rounded-2xl border transition-all outline-none ${
-                    barcodeConfig.autoAdd 
-                      ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800/50 text-blue-700 dark:text-blue-400 lya:bg-lya-primary/10 lya:border-lya-primary/30 lya:text-lya-primary' 
+                    barcodeConfig.autoAdd
+                      ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800/50 text-blue-700 dark:text-blue-400 lya:bg-lya-primary/10 lya:border-lya-primary/30 lya:text-lya-primary'
                       : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 lya:bg-lya-bg lya:border-lya-border/40'
                   }`}
                 >
                   <span className="text-sm font-bold">Añadir al carrito automáticamente</span>
-                  <div className={`w-12 h-7 rounded-full flex items-center p-1 transition-colors duration-300 ${barcodeConfig.autoAdd ? 'bg-blue-500 lya:bg-lya-primary' : 'bg-gray-300 dark:bg-gray-600'}`}>
-                    <motion.div 
+                  <div
+                    className={`w-12 h-7 rounded-full flex items-center p-1 transition-colors duration-300 ${
+                      barcodeConfig.autoAdd ? 'bg-blue-500 lya:bg-lya-primary' : 'bg-gray-300 dark:bg-gray-600'
+                    }`}
+                  >
+                    <motion.div
                       layout
                       className="w-5 h-5 rounded-full bg-white shadow-sm"
                       animate={{ x: barcodeConfig.autoAdd ? 20 : 0 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 30 }}
                     />
                   </div>
                 </motion.button>
               </div>
 
               <div>
-                <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60 block ml-2 mb-2">Área de Prueba del Lector</label>
-                <input 
-                  type="text" 
-                  value={lastScanned} 
-                  onChange={e => setLastScanned(e.target.value)} 
-                  placeholder="Haz clic aquí y dispara el láser..." 
-                  className="w-full px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm font-mono" 
+                <div className="flex items-center justify-between ml-2 mr-1 mb-2">
+                  <label className="text-[11px] font-black uppercase text-gray-400 dark:text-gray-500 lya:text-lya-text/60">
+                    Área de Prueba del Lector
+                  </label>
+                  <span className="text-[10px] font-bold text-blue-500 dark:text-blue-400 lya:text-lya-primary">
+                    Escanea directo o aquí abajo
+                  </span>
+                </div>
+
+                <input
+                  type="text"
+                  value={testInputValue}
+                  onChange={(e) => setTestInputValue(e.target.value)}
+                  onKeyDown={handleTestInputKeyDown}
+                  placeholder="Escanea sin hacer clic o escribe aquí y presiona Enter..."
+                  className="w-full px-5 py-4 bg-gray-50 dark:bg-gray-900 lya:bg-lya-bg rounded-2xl border border-gray-100 dark:border-gray-700 lya:border-lya-border/40 focus:ring-2 focus:ring-blue-500 lya:focus:ring-lya-primary outline-none transition-all dark:text-white lya:text-lya-text text-sm font-mono"
                 />
+
+                <AnimatePresence mode="wait">
+                  {scanResult && (
+                    <motion.div
+                      key={`${scanResult.code}-${scanResult.at}`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.15 }}
+                      className="mt-3 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 lya:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/40 lya:border-emerald-500/25 flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 size={14} /> Lectura válida con Enter
+                          </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-gray-900/60 text-[10px] font-black uppercase text-gray-600 dark:text-gray-300">
+                            {scanResult.source === 'global' ? 'Hook global' : 'Campo de texto'} · {scanResult.at}
+                          </span>
+                        </div>
+                        <p className="font-mono text-base font-black text-gray-900 dark:text-white lya:text-lya-text break-all">
+                          {scanResult.code}
+                        </p>
+                        {scanResult.normalizedDash && (
+                          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400 mt-1">
+                            Teclado US detectado: llegó como <span className="font-mono font-bold">{scanResult.rawCode}</span> y se corrigió automáticamente.
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setScanResult(null)}
+                        title="Limpiar prueba"
+                        className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-black/5 dark:hover:bg-white/5 transition-colors shrink-0"
+                      >
+                        <X size={16} />
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
           </section>
