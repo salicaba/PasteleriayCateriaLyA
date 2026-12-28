@@ -1147,6 +1147,7 @@ export const printPedidoTicket = async (req, res) => {
       return res.status(404).json({ message: 'Pedido no encontrado para imprimir' });
     }
 
+    const isCancelled = pedido.estado === 'cancelado';
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
@@ -1168,7 +1169,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`        Pastelería & Cafetería`);
     console.log(`         Pijijiapan, Chiapas`);
     console.log(`------------------------------------------`);
-    console.log(`          COMPROBANTE DE PEDIDO`);
+    console.log(isCancelled ? `        COMPROBANTE DE CANCELACIÓN` : `          COMPROBANTE DE PEDIDO`);
     console.log(`------------------------------------------`);
     console.log(`Expedición: ${fechaExpedicion}`);
     console.log(`Entrega:    ${fechaEntrega}`);
@@ -1189,9 +1190,12 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`Costo Total:  $${costoTotal.toFixed(2)}`);
     console.log(`Abonado:      $${totalPagado.toFixed(2)}`);
     console.log(`------------------------------------------`);
-    console.log(`RESTA:        $${deuda.toFixed(2)}`);
+    console.log(`RESTA:        $${isCancelled ? '0.00' : deuda.toFixed(2)}`);
     console.log(`------------------------------------------`);
-    if (deuda > 0) {
+    if (isCancelled) {
+      console.log(`          ESTADO: CANCELADO`);
+      console.log(`     No requiere pagos ni abonos.`);
+    } else if (deuda > 0) {
       console.log(`    El pedido debe estar liquidado al`);
       console.log(`          momento de su entrega.`);
     } else {
@@ -1200,7 +1204,7 @@ export const printPedidoTicket = async (req, res) => {
     console.log(`------------------------------------------`);
     console.log(`   |||| ||| || |||| ||| || |||| ||| ||||  `);
     console.log(`           [CODE128: ${barcodeValue}]`);
-    console.log(`  Presenta este código al recoger/abonar  `);
+    console.log(isCancelled ? `     Folio de referencia / Auditoría      ` : `  Presenta este código al recoger/abonar  `);
     console.log(`          *** TICKET SIMULADO ***`);
     console.log(`        ¡Gracias por su preferencia!`);
     console.log(`==========================================\n`);
@@ -1218,6 +1222,58 @@ export const printPedidoTicket = async (req, res) => {
 };
 
 // ==========================================
+// 🔎 ESTADO PÚBLICO DE TRANSFERENCIA (PARA PORTAL /transferencias)
+// ==========================================
+export const getPublicPedidoTransferStatus = async (req, res) => {
+  try {
+    const rawId = String(req.params.id || '').trim().toUpperCase().replace(/['´]/g, '-');
+    if (!rawId) {
+      return res.status(400).json({ message: 'Folio inválido' });
+    }
+
+    let pedido = await PasteleriaOrder.findByPk(rawId, {
+      attributes: ['id', 'cliente', 'estado', 'costoTotal', 'abonos'],
+    });
+
+    if (!pedido && !rawId.startsWith('PED-')) {
+      pedido = await PasteleriaOrder.findByPk(`PED-${rawId}`, {
+        attributes: ['id', 'cliente', 'estado', 'costoTotal', 'abonos'],
+      });
+    }
+
+    if (!pedido) {
+      return res.status(404).json({ message: 'Pedido no encontrado' });
+    }
+
+    const abonosList = Array.isArray(pedido.abonos) ? pedido.abonos : [];
+    const totalPagado = abonosList.reduce((sum, ab) => sum + (parseFloat(ab.monto) || 0), 0);
+    const costoTotal = parseFloat(pedido.costoTotal) || 0;
+    const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
+    const isCancelled = pedido.estado === 'cancelado';
+    const isDelivered = pedido.estado === 'entregado';
+    const estaLiquidado = !isCancelled && deuda <= 0.009;
+
+    return res.json({
+      data: {
+        id: pedido.id,
+        cliente: pedido.cliente || '',
+        estado: pedido.estado,
+        costoTotal: Number(costoTotal.toFixed(2)),
+        totalPagado: Number(Math.max(0, totalPagado).toFixed(2)),
+        deuda,
+        estaLiquidado,
+        isCancelled,
+        isDelivered,
+        canTransfer: !isCancelled && deuda > 0.009,
+      },
+    });
+  } catch (error) {
+    console.error('Error al consultar estado público de transferencia:', error);
+    return res.status(500).json({ message: 'Error al consultar el estado del pedido' });
+  }
+};
+
+// ==========================================
 // 📱 GENERAR VISTA DEL TICKET DIGITAL (HTML/WHATSAPP + PDF CON CODE128)
 // ==========================================
 export const sharePedidoTicket = async (req, res) => {
@@ -1229,10 +1285,16 @@ export const sharePedidoTicket = async (req, res) => {
       return res.status(404).send('<h1>Pedido no encontrado o expirado</h1>');
     }
 
+    const isCancelled = pedido.estado === 'cancelado';
     const totalPagado = pedido.abonos?.reduce((sum, abono) => sum + parseFloat(abono.monto), 0) || 0;
     const costoTotal = parseFloat(pedido.costoTotal) || 0;
     const deuda = Math.max(0, Number((costoTotal - totalPagado).toFixed(2)));
-    const estadoLiquidacion = deuda <= 0 ? 'LIQUIDADO' : 'PENDIENTE';
+    const estadoLiquidacion = isCancelled ? 'CANCELADO' : (deuda <= 0 ? 'LIQUIDADO' : 'PENDIENTE');
+    const estadoBadgeClasses = isCancelled
+      ? 'border-red-600 text-red-600 bg-red-50'
+      : deuda <= 0
+        ? 'border-emerald-600 text-emerald-700 bg-emerald-50'
+        : 'border-slate-800 text-slate-800';
 
     const expedicionStr = formatMexicoDateTime(pedido.createdAt || new Date());
     const entregaStr = formatMexicoDateTime(pedido.fechaEntrega);
@@ -1249,7 +1311,7 @@ export const sharePedidoTicket = async (req, res) => {
       'origen=pasteleria',
       `folio=${encodeURIComponent(barcodeValue)}`,
       ...(pedido.cliente ? [`cliente=${encodeURIComponent(String(pedido.cliente).trim())}`] : []),
-      ...(deuda > 0 ? [`monto=${encodeURIComponent(deuda.toFixed(2))}`] : []),
+      ...(!isCancelled && deuda > 0 ? [`monto=${encodeURIComponent(deuda.toFixed(2))}`] : []),
     ].join('&');
     const transferPortalUrl = `https://menu-lya.vercel.app/transferencias?${transferQuery}`;
 
@@ -1355,28 +1417,35 @@ export const sharePedidoTicket = async (req, res) => {
             <div class="space-y-2 mb-4 px-1">
               <div class="flex justify-between items-center text-sm gap-4">
                 <span class="font-bold text-slate-500 shrink-0">Subtotal:</span>
-                <span class="font-bold text-slate-800 text-right break-words">$${costoTotal.toFixed(2)}</span>
+                <span class="font-bold ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-800'} text-right break-words">$${costoTotal.toFixed(2)}</span>
               </div>
               <div class="flex justify-between items-center text-sm gap-4">
                 <span class="font-bold text-slate-500 shrink-0">Anticipo:</span>
-                <span class="font-bold text-slate-800 text-right break-words">$${totalPagado.toFixed(2)}</span>
+                <span class="font-bold ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-800'} text-right break-words">$${totalPagado.toFixed(2)}</span>
               </div>
             </div>
 
             <div class="flex flex-col gap-2 mb-2">
               <div class="flex justify-between items-baseline pt-3 border-t border-slate-100 gap-4">
                 <span class="text-base font-black text-slate-900 uppercase tracking-tight shrink-0">Restante</span>
-                <span class="text-3xl font-black text-slate-900 tracking-tighter text-right break-all">$${deuda.toFixed(2)}</span>
+                <span class="text-3xl font-black ${isCancelled ? 'text-slate-400 line-through' : 'text-slate-900'} tracking-tighter text-right break-all">$${deuda.toFixed(2)}</span>
               </div>
               <div class="flex justify-between items-center mt-2 gap-4">
                 <span class="text-xs font-bold text-slate-500 shrink-0">Estado de Cuenta:</span>
-                <span class="text-xs font-black uppercase tracking-widest px-2 py-1 rounded border-2 border-slate-800 text-slate-800 shrink-0 text-center">
+                <span class="text-xs font-black uppercase tracking-widest px-2.5 py-1 rounded border-2 ${estadoBadgeClasses} shrink-0 text-center">
                   ${estadoLiquidacion}
                 </span>
               </div>
             </div>
 
-            ${deuda > 0 ? `
+            ${isCancelled ? `
+              <div class="bg-red-50/90 border border-red-200 p-4 rounded-2xl my-6 text-center">
+                <p class="text-[10px] font-black text-red-600 uppercase tracking-widest mb-1">Pedido Cancelado</p>
+                <p class="text-[11px] text-red-700 font-semibold leading-relaxed">
+                  Este pedido fue cancelado. No realices pagos ni transferencias para este folio.
+                </p>
+              </div>
+            ` : deuda > 0 ? `
               <div class="hide-in-pdf no-print bg-emerald-50/80 border border-emerald-200 p-4 rounded-2xl my-6 text-center">
                 <p class="text-[10px] font-black text-emerald-700 uppercase tracking-widest mb-1.5">Pago por Transferencia</p>
                 <p class="text-[11px] text-slate-600 font-medium leading-relaxed mb-3">
@@ -1398,7 +1467,7 @@ export const sharePedidoTicket = async (req, res) => {
               <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Código de Recepción / Caja</p>
               <canvas id="ticket-barcode"></canvas>
               <p class="text-[10px] text-slate-500 font-semibold mt-2">
-                Muestra este código al recoger o realizar un abono
+                ${isCancelled ? 'Folio de referencia / Auditoría en caja' : 'Muestra este código al recoger o realizar un abono'}
               </p>
             </div>
 
@@ -1413,8 +1482,8 @@ export const sharePedidoTicket = async (req, res) => {
             </div>
 
             <div class="text-center mt-6 space-y-1">
-              <p class="font-black text-slate-800 text-sm">¡Gracias por celebrar con nosotros!</p>
-              <p class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">Comprobante Digital de Pedido</p>
+              <p class="font-black text-slate-800 text-sm">${isCancelled ? 'Quedamos a tus órdenes' : '¡Gracias por celebrar con nosotros!'}</p>
+              <p class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">${isCancelled ? 'Comprobante de Cancelación' : 'Comprobante Digital de Pedido'}</p>
             </div>
 
           </div>

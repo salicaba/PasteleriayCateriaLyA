@@ -692,7 +692,7 @@ export const shareOrderTicket = async (req, res) => {
             </div>
 
             <div class="text-center mt-6 space-y-1">
-              <p class="font-black text-slate-800 text-sm">¡Gracias por celebrar con nosotros!</p>
+              <p class="font-black text-slate-800 text-sm">¡Muchas gracias por tu preferencia!</p>
               <p class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">Comprobante Digital de Caja</p>
             </div>
 

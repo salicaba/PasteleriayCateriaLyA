@@ -91,6 +91,7 @@ const getRelativeDeliveryText = (fechaEntrega) => {
 
 /**
  * Decide qué plantilla corresponde enviar según el estado del pedido:
+ * - 'cancelled_ticket': comprobante cuando el pedido está cancelado (sin enlaces de pago)
  * - 'initial': 1er mensaje del pedido (creación / comprobante completo)
  * - 'reminder': envíos posteriores mientras el pedido sigue pendiente (corto)
  * - 'ready': aviso de que el pedido ya está listo (corto)
@@ -98,6 +99,9 @@ const getRelativeDeliveryText = (fechaEntrega) => {
  * - 'delivered_ticket': comprobante final cuando el pedido ya fue entregado
  */
 export const resolvePasteleriaWhatsappMode = (pedido, intent = 'auto') => {
+  const isCancelled = pedido?.estado === 'cancelado';
+  if (isCancelled) return 'cancelled_ticket';
+
   const isFirstSend = !pedido?.comprobanteEnviado;
   const isDelivered = pedido?.estado === 'entregado';
 
@@ -121,11 +125,12 @@ export const buildPasteleriaWhatsappMessage = ({
   intent = 'auto',
 }) => {
   const resolvedMode = resolvePasteleriaWhatsappMode(pedido, intent);
+  const isCancelled = pedido?.estado === 'cancelado';
   const shareLink = `${TICKET_BASE_URL}/${pedido.id}`;
   const costoTotal = parseFloat(pedido.costoTotal) || 0;
   const totalPagado = Math.max(0, Number(finanzas?.totalPagado) || 0);
   const deuda = Math.max(0, Number(finanzas?.deuda) || 0);
-  const transferLink = deuda > 0 ? buildPasteleriaTransferUrl(pedido, deuda) : '';
+  const transferLink = !isCancelled && deuda > 0 ? buildPasteleriaTransferUrl(pedido, deuda) : '';
   const categoria = formatCategoriaText(pedido.categoria);
   const nombreCliente =
     pedido.cliente && pedido.cliente.trim() !== ''
@@ -138,9 +143,19 @@ export const buildPasteleriaWhatsappMessage = ({
     : 'recoger en sucursal';
 
   const transferBlock =
-    deuda > 0
+    !isCancelled && deuda > 0
       ? `\n\n💳 *Cuentas para transferir (copiar CLABE):*\n${transferLink}`
       : '';
+
+  // 0. COMPROBANTE DE PEDIDO CANCELADO (sin enlaces ni montos de transferencia)
+  if (resolvedMode === 'cancelled_ticket') {
+    return (
+      `🧁 *𝓛𝔂𝓪 Pastelería & Cafetería* ☕\n\n` +
+      `¡Hola, *${nombreCliente}*! Te confirmamos que tu pedido (*${categoria}* · *${pedido.id}*) ha sido *CANCELADO*.\n\n` +
+      `🔗 *Comprobante de cancelación:*\n${shareLink}\n\n` +
+      `No es necesario realizar ningún pago ni transferencia para este folio. Quedamos a tus órdenes para cualquier duda. ✨`
+    );
+  }
 
   // 1. PRIMER MENSAJE DEL PEDIDO (Creación / Comprobante completo)
   if (resolvedMode === 'initial') {

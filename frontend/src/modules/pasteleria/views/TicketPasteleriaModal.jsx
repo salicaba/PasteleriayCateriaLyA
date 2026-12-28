@@ -14,7 +14,7 @@ import {
 } from '../utils/pasteleriaWhatsapp';
 
 // Subcomponente dedicado para renderizar el CODE128 nítido dentro de AnimatePresence
-function TicketBarcode({ value }) {
+function TicketBarcode({ value, isCancelled = false }) {
   const canvasRef = useRef(null);
   const cleanValue = String(value || '').trim().toUpperCase();
 
@@ -54,7 +54,9 @@ function TicketBarcode({ value }) {
         />
       </div>
       <p className="text-[10px] text-gray-500 mt-1.5 text-center font-sans">
-        Presenta este código al recoger o abonar tu pedido
+        {isCancelled
+          ? 'Folio de referencia / Auditoría en caja'
+          : 'Presenta este código al recoger o abonar tu pedido'}
       </p>
     </div>
   );
@@ -121,6 +123,7 @@ export default function TicketPasteleriaModal({
 
   if (!pedido) return null;
 
+  const isCancelled = pedido.estado === 'cancelado';
   const finanzas = calcularFinanzas(pedido);
   const ticketWhatsappMode = resolvePasteleriaWhatsappMode(pedido, 'ticket');
 
@@ -183,11 +186,13 @@ export default function TicketPasteleriaModal({
     }
 
     const baseMessage =
-      ticketWhatsappMode === 'initial'
-        ? 'El comprobante inicial ha sido preparado para WhatsApp.'
-        : ticketWhatsappMode === 'delivered_ticket'
-          ? 'El comprobante final ha sido preparado para WhatsApp.'
-          : 'El comprobante actualizado ha sido preparado para WhatsApp.';
+      ticketWhatsappMode === 'cancelled_ticket'
+        ? 'El comprobante de cancelación ha sido preparado para WhatsApp.'
+        : ticketWhatsappMode === 'initial'
+          ? 'El comprobante inicial ha sido preparado para WhatsApp.'
+          : ticketWhatsappMode === 'delivered_ticket'
+            ? 'El comprobante final ha sido preparado para WhatsApp.'
+            : 'El comprobante actualizado ha sido preparado para WhatsApp.';
 
     const successMessage = phoneToSave
       ? 'Comprobante listo para WhatsApp y celular guardado en el pedido.'
@@ -231,11 +236,13 @@ export default function TicketPasteleriaModal({
   };
 
   const whatsappBtnTitle =
-    ticketWhatsappMode === 'initial'
-      ? 'Enviar comprobante inicial por WhatsApp'
-      : ticketWhatsappMode === 'delivered_ticket'
-        ? 'Enviar comprobante final por WhatsApp'
-        : 'Enviar comprobante actualizado por WhatsApp';
+    ticketWhatsappMode === 'cancelled_ticket'
+      ? 'Enviar comprobante de cancelación por WhatsApp'
+      : ticketWhatsappMode === 'initial'
+        ? 'Enviar comprobante inicial por WhatsApp'
+        : ticketWhatsappMode === 'delivered_ticket'
+          ? 'Enviar comprobante final por WhatsApp'
+          : 'Enviar comprobante actualizado por WhatsApp';
 
   return (
     <>
@@ -288,7 +295,14 @@ export default function TicketPasteleriaModal({
                           </h2>
                         </div>
                         <p className="text-xs font-bold text-gray-600 uppercase">Pastelería</p>
-                        <p className="text-xs text-gray-500 mt-1">Comprobante de Pedido</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {isCancelled ? 'Comprobante de Cancelación' : 'Comprobante de Pedido'}
+                        </p>
+                        {isCancelled && (
+                          <span className="inline-block mt-2 px-3 py-1 rounded border-2 border-red-600 bg-red-50 text-red-600 text-[11px] font-black uppercase tracking-widest font-sans">
+                            PEDIDO CANCELADO
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-2 mb-4">
@@ -356,69 +370,90 @@ export default function TicketPasteleriaModal({
                       <div className="space-y-1">
                         <div className="flex justify-between text-base">
                           <span className="text-gray-500">Costo Total:</span>{' '}
-                          <span className="font-bold text-black">${costoTotalNum.toFixed(2)}</span>
+                          <span className={`font-bold ${isCancelled ? 'text-gray-400 line-through' : 'text-black'}`}>
+                            ${costoTotalNum.toFixed(2)}
+                          </span>
                         </div>
                         <div className="flex justify-between text-base">
                           <span className="text-gray-500">Abonado:</span>{' '}
-                          <span className="text-black">${finanzas.totalPagado.toFixed(2)}</span>
+                          <span className={isCancelled ? 'text-gray-400 line-through' : 'text-black'}>
+                            ${finanzas.totalPagado.toFixed(2)}
+                          </span>
                         </div>
                         <div className="flex justify-between text-lg mt-2 pt-2 border-t border-gray-200">
                           <span className="font-bold text-black uppercase">Resta:</span>{' '}
-                          <span className="font-black text-black">${finanzas.deuda.toFixed(2)}</span>
+                          <span className={`font-black ${isCancelled ? 'text-gray-400 line-through' : 'text-black'}`}>
+                            ${finanzas.deuda.toFixed(2)}
+                          </span>
                         </div>
                       </div>
 
-                      {finanzas.deuda > 0 && transferInfo?.bank_accounts?.length > 0 && (
-                        <div className="mt-6 pt-4 border-t-2 border-dashed border-gray-300">
-                          <p className="font-bold text-center flex items-center justify-center gap-2 mb-3 uppercase text-[10px] text-gray-500">
-                            Datos para liquidar
+                      {isCancelled ? (
+                        <div className="mt-5 p-3 rounded-lg bg-red-50 border border-red-200 text-center font-sans">
+                          <p className="text-[10px] font-black uppercase tracking-widest text-red-600 mb-0.5">
+                            Pedido Cancelado
                           </p>
-                          <div className="space-y-3">
-                            {transferInfo.bank_accounts.map((acc) => (
-                              <div
-                                key={acc.id}
-                                className="text-[11px] bg-gray-50 p-3 rounded-lg border border-gray-200"
-                              >
-                                <p className="font-black uppercase mb-1 text-black">
-                                  {acc.bank_name}
-                                </p>
-                                <p className="flex justify-between text-gray-600">
-                                  <span>Titular:</span>{' '}
-                                  <span className="font-bold text-black">{acc.account_holder}</span>
-                                </p>
-                                <p className="flex justify-between text-gray-600">
-                                  <span>Cuenta:</span>{' '}
-                                  <span className="font-bold text-black">{acc.account_number}</span>
-                                </p>
-                                {acc.clabe && (
-                                  <p className="flex justify-between text-gray-600">
-                                    <span>CLABE:</span>{' '}
-                                    <span className="font-bold text-black">{acc.clabe}</span>
-                                  </p>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-
-                          {transferInfo?.whatsapp_number && (
-                            <div className="mt-3 bg-gray-50 p-2 rounded-lg border border-gray-200 text-center">
-                              <span className="text-[10px] font-bold text-gray-500 block mb-0.5">
-                                Mandar comprobante (WhatsApp) al:
-                              </span>
-                              <span className="text-[12px] font-black text-black">
-                                {transferInfo.whatsapp_number}
-                              </span>
-                            </div>
-                          )}
+                          <p className="text-[11px] text-red-700 font-medium">
+                            Sin saldo por liquidar. No requiere transferencias ni pagos.
+                          </p>
                         </div>
+                      ) : (
+                        finanzas.deuda > 0 && transferInfo?.bank_accounts?.length > 0 && (
+                          <div className="mt-6 pt-4 border-t-2 border-dashed border-gray-300">
+                            <p className="font-bold text-center flex items-center justify-center gap-2 mb-3 uppercase text-[10px] text-gray-500">
+                              Datos para liquidar
+                            </p>
+                            <div className="space-y-3">
+                              {transferInfo.bank_accounts.map((acc) => (
+                                <div
+                                  key={acc.id}
+                                  className="text-[11px] bg-gray-50 p-3 rounded-lg border border-gray-200"
+                                >
+                                  <p className="font-black uppercase mb-1 text-black">
+                                    {acc.bank_name}
+                                  </p>
+                                  <p className="flex justify-between text-gray-600">
+                                    <span>Titular:</span>{' '}
+                                    <span className="font-bold text-black">{acc.account_holder}</span>
+                                  </p>
+                                  <p className="flex justify-between text-gray-600">
+                                    <span>Cuenta:</span>{' '}
+                                    <span className="font-bold text-black">{acc.account_number}</span>
+                                  </p>
+                                  {acc.clabe && (
+                                    <p className="flex justify-between text-gray-600">
+                                      <span>CLABE:</span>{' '}
+                                      <span className="font-bold text-black">{acc.clabe}</span>
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+
+                            {transferInfo?.whatsapp_number && (
+                              <div className="mt-3 bg-gray-50 p-2 rounded-lg border border-gray-200 text-center">
+                                <span className="text-[10px] font-bold text-gray-500 block mb-0.5">
+                                  Mandar comprobante (WhatsApp) al:
+                                </span>
+                                <span className="text-[12px] font-black text-black">
+                                  {transferInfo.whatsapp_number}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )
                       )}
 
                       {/* CÓDIGO DE BARRAS ESCANEABLE (PED-...) */}
-                      <TicketBarcode value={pedido.id} />
+                      <TicketBarcode value={pedido.id} isCancelled={isCancelled} />
 
                       <div className="text-center mt-5 text-xs text-gray-800 font-bold">
-                        <p>¡Gracias por celebrar con nosotros!</p>
-                        {finanzas.deuda > 0 ? (
+                        <p>{isCancelled ? 'Quedamos a tus órdenes' : '¡Gracias por celebrar con nosotros!'}</p>
+                        {isCancelled ? (
+                          <p className="mt-1 text-[10px] font-normal text-red-500">
+                            Pedido cancelado — Sin saldo por liquidar.
+                          </p>
+                        ) : finanzas.deuda > 0 ? (
                           <p className="mt-1 text-[10px] font-normal text-gray-400">
                             El pedido debe estar liquidado al momento de su entrega.
                           </p>

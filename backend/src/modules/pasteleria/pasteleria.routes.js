@@ -13,6 +13,7 @@ import {
   updatePedido,
   printPedidoTicket,   
   sharePedidoTicket,
+  getPublicPedidoTransferStatus,
   entregarPedido,
   cobrarYEntregarPedido,      // 🔥 NUEVO: Liquida restante y entrega en una sola transacción
   cancelarPedido
@@ -24,6 +25,7 @@ const router = Router();
 // ==========================================
 // 🌍 RUTAS PÚBLICAS (No requieren sesión)
 // ==========================================
+router.get('/ticket/:id/status', getPublicPedidoTransferStatus);
 router.get('/ticket/:id', sharePedidoTicket);
 router.get('/pedidos/:id/share', sharePedidoTicket);
 
