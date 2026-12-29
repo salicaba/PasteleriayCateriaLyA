@@ -1,5 +1,5 @@
 // frontend/src/modules/cash/views/components/BlindCloseShiftModal.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Banknote,
@@ -12,6 +12,9 @@ import {
   X,
   RotateCcw,
   EyeOff,
+  PauseCircle,
+  Check,
+  Undo2,
 } from 'lucide-react';
 import {
   MXN_DENOMINATIONS,
@@ -25,27 +28,71 @@ import {
 const buildEmptyCounts = () =>
   Object.fromEntries(MXN_DENOMINATIONS.map((d) => [String(d.value), '']));
 
+const buildCountsFromShift = (shift) => {
+  const base = buildEmptyCounts();
+  if (Array.isArray(shift?.draftDenominations)) {
+    shift.draftDenominations.forEach((entry) => {
+      const denomKey = String(Number(entry?.denom));
+      const qty = parseInt(entry?.count, 10) || 0;
+      if (denomKey in base && qty > 0) {
+        base[denomKey] = String(qty);
+      }
+    });
+  }
+  return base;
+};
+
 export const BlindCloseShiftModal = ({
   isOpen,
   shift,
   submitting = false,
+  savingDraft = false,
   cancelling = false,
-  onClose,
+  onPause,
+  onSaveDraft,
+  onCancelClose,
   onConfirmClose,
 }) => {
   const [counts, setCounts] = useState(buildEmptyCounts);
   const [closingNotes, setClosingNotes] = useState('');
   const [showFinalConfirm, setShowFinalConfirm] = useState(false);
+  const [draftStatus, setDraftStatus] = useState('idle'); // 'idle' | 'saving' | 'saved'
 
-  const isBusy = submitting || cancelling;
+  const initializedShiftIdRef = useRef(null);
+  const isDirtyRef = useRef(false);
+  const autoSaveTimerRef = useRef(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setCounts(buildEmptyCounts());
-      setClosingNotes('');
-      setShowFinalConfirm(false);
+  const isBusy = submitting || savingDraft || cancelling;
+
+  const clearAutoSaveTimer = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     }
-  }, [isOpen, shift?.id]);
+  }, []);
+
+  // Hidrata borrador una sola vez al abrir cada turno (no sobreescribe mientras teclean)
+  useEffect(() => {
+    if (!isOpen) {
+      clearAutoSaveTimer();
+      initializedShiftIdRef.current = null;
+      isDirtyRef.current = false;
+      setShowFinalConfirm(false);
+      setDraftStatus('idle');
+      return;
+    }
+
+    if (shift?.id && initializedShiftIdRef.current !== shift.id) {
+      initializedShiftIdRef.current = shift.id;
+      isDirtyRef.current = false;
+      setCounts(buildCountsFromShift(shift));
+      setClosingNotes(shift.draftClosingNotes || '');
+      setShowFinalConfirm(false);
+      setDraftStatus(shift.hasDraftCount ? 'saved' : 'idle');
+    }
+  }, [isOpen, shift, clearAutoSaveTimer]);
+
+  useEffect(() => () => clearAutoSaveTimer(), [clearAutoSaveTimer]);
 
   const bills = useMemo(() => MXN_DENOMINATIONS.filter((d) => d.type === 'BILL'), []);
   const coins = useMemo(() => MXN_DENOMINATIONS.filter((d) => d.type === 'COIN'), []);
@@ -75,8 +122,53 @@ export const BlindCloseShiftModal = ({
     };
   }, [counts]);
 
+  const buildDraftPayload = useCallback(
+    () => ({
+      denominations: totals.payload.map(({ denom, count }) => ({ denom, count })),
+      closingNotes,
+    }),
+    [totals.payload, closingNotes]
+  );
+
+  // Autoguardado silencioso en BD (debounce 1.2s)
+  useEffect(() => {
+    if (!isOpen || !shift?.id || !onSaveDraft || !isDirtyRef.current || submitting || cancelling) {
+      return;
+    }
+
+    clearAutoSaveTimer();
+    setDraftStatus('saving');
+
+    autoSaveTimerRef.current = setTimeout(async () => {
+      try {
+        const saved = await onSaveDraft(shift.id, buildDraftPayload(), { silent: true });
+        if (saved) {
+          isDirtyRef.current = false;
+          setDraftStatus('saved');
+        } else {
+          setDraftStatus('idle');
+        }
+      } catch {
+        setDraftStatus('idle');
+      }
+    }, 1200);
+
+    return clearAutoSaveTimer;
+  }, [
+    isOpen,
+    shift?.id,
+    counts,
+    closingNotes,
+    onSaveDraft,
+    submitting,
+    cancelling,
+    buildDraftPayload,
+    clearAutoSaveTimer,
+  ]);
+
   const handleCountChange = (denomValue, rawVal) => {
     if (isBusy) return;
+    isDirtyRef.current = true;
     if (rawVal === '') {
       setCounts((prev) => ({ ...prev, [String(denomValue)]: '' }));
       return;
@@ -87,6 +179,7 @@ export const BlindCloseShiftModal = ({
 
   const stepCount = (denomValue, delta) => {
     if (isBusy) return;
+    isDirtyRef.current = true;
     const key = String(denomValue);
     setCounts((prev) => {
       const current = parseInt(prev[key], 10) || 0;
@@ -95,13 +188,42 @@ export const BlindCloseShiftModal = ({
     });
   };
 
+  const handleNotesChange = (val) => {
+    if (isBusy) return;
+    isDirtyRef.current = true;
+    setClosingNotes(val);
+  };
+
+  const handleResetCounts = () => {
+    if (isBusy) return;
+    isDirtyRef.current = true;
+    setCounts(buildEmptyCounts());
+  };
+
+  // Guarda cualquier cambio pendiente y cierra el modal dejando el turno congelado en pausa
+  const handlePauseAndClose = async () => {
+    if (isBusy) return;
+    clearAutoSaveTimer();
+
+    if (shift?.id && onPause) {
+      await onPause(shift.id, buildDraftPayload(), { hasUnsavedChanges: isDirtyRef.current });
+      isDirtyRef.current = false;
+    }
+  };
+
+  // Regresa el turno a OPEN (solo permitido cuando nadie ha abierto turno de relevo)
+  const handleCancelShiftClose = async () => {
+    if (isBusy || !shift?.id || !shift?.canCancelClosing) return;
+    clearAutoSaveTimer();
+    await onCancelClose?.(shift.id);
+  };
+
   const handleFinalSubmit = async () => {
     if (!shift?.id || isBusy) return;
+    clearAutoSaveTimer();
     try {
-      await onConfirmClose(shift.id, {
-        denominations: totals.payload.map(({ denom, count }) => ({ denom, count })),
-        closingNotes,
-      });
+      await onConfirmClose(shift.id, buildDraftPayload());
+      isDirtyRef.current = false;
       setShowFinalConfirm(false);
     } catch {
       // Si falla por red/servidor, mantenemos el conteo para no perder lo capturado
@@ -212,8 +334,18 @@ export const BlindCloseShiftModal = ({
                       </span>
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                        Cobros pausados
+                        Turno congelado
                       </span>
+                      {draftStatus === 'saving' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
+                          <Loader2 size={10} className="animate-spin" /> Guardando...
+                        </span>
+                      )}
+                      {draftStatus === 'saved' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                          <Check size={10} /> Borrador guardado
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 lya:text-lya-text/60 mt-0.5 truncate">
                       Abierto por {getUserShortName(shift.opener)} · {formatMexicoDateTime(shift.openedAt)}
@@ -224,7 +356,7 @@ export const BlindCloseShiftModal = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setCounts(buildEmptyCounts())}
+                    onClick={handleResetCounts}
                     disabled={isBusy || totals.totalPieces === 0}
                     title="Limpiar conteo"
                     className="px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-600 dark:text-gray-300 lya:text-lya-text md:hover:bg-gray-200 dark:md:hover:bg-gray-700 disabled:opacity-40 flex items-center gap-1.5 transition-colors"
@@ -234,22 +366,22 @@ export const BlindCloseShiftModal = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => !isBusy && onClose?.()}
+                    onClick={handlePauseAndClose}
                     disabled={isBusy}
-                    title="Cancelar corte y reanudar cobros"
+                    title="Pausar y guardar borrador (no pierde tu conteo)"
                     className="p-2.5 rounded-full bg-gray-100 dark:bg-gray-800 lya:bg-lya-bg text-gray-500 dark:text-gray-400 md:hover:text-gray-900 dark:md:hover:text-white transition-colors disabled:opacity-50"
                   >
-                    {cancelling ? <Loader2 size={18} className="animate-spin" /> : <X size={18} />}
+                    {savingDraft ? <Loader2 size={18} className="animate-spin" /> : <X size={18} />}
                   </button>
                 </div>
               </div>
 
-              {/* Banner informativo de Arqueo Ciego + Cobros pausados */}
+              {/* Banner informativo de Congelado + Relevo + Arqueo Ciego */}
               <div className="px-6 py-3 bg-indigo-50/80 dark:bg-indigo-950/30 lya:bg-lya-bg border-b border-indigo-100 dark:border-indigo-900/40 lya:border-lya-border/20 flex items-center gap-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 lya:text-lya-text/80 shrink-0">
                 <EyeOff size={16} className="shrink-0 text-indigo-500 lya:text-lya-primary" />
                 <span>
-                  Los cobros están pausados en todos los dispositivos mientras cuentas el efectivo físico del cajón (incluye tu fondo inicial de{' '}
-                  <b>{formatMXN(shift.openingAmount)}</b>). El resultado y las transferencias se mostrarán al confirmar.
+                  Este turno ya quedó <b>congelado</b> (ningún cobro nuevo lo afectará) y otro cajero ya puede abrir su relevo. Cuenta tu efectivo incluyendo tu fondo inicial de{' '}
+                  <b>{formatMXN(shift.openingAmount)}</b>; puedes <b>pausar</b> en cualquier momento sin perder lo contado.
                 </span>
               </div>
 
@@ -292,7 +424,7 @@ export const BlindCloseShiftModal = ({
                     maxLength={400}
                     placeholder="Ej. Todo sin novedad, cambio completo para el siguiente turno..."
                     value={closingNotes}
-                    onChange={(e) => setClosingNotes(e.target.value)}
+                    onChange={(e) => handleNotesChange(e.target.value)}
                     disabled={isBusy}
                     className="w-full px-4 py-3 rounded-2xl bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border border-gray-200 dark:border-gray-800 lya:border-lya-border/40 text-sm font-medium text-gray-800 dark:text-white lya:text-lya-text focus:outline-none focus:ring-2 focus:ring-orange-500/30 lya:focus:ring-lya-primary/30 resize-none disabled:opacity-50"
                   />
@@ -300,8 +432,8 @@ export const BlindCloseShiftModal = ({
               </div>
 
               {/* Footer fijo con Total Contado en vivo */}
-              <div className="px-6 py-4 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border-t border-gray-200 dark:border-gray-800 lya:border-lya-border/30 flex flex-col sm:flex-row items-center justify-between gap-4 shrink-0">
-                <div className="text-center sm:text-left">
+              <div className="px-6 py-4 bg-gray-50 dark:bg-gray-950 lya:bg-lya-bg border-t border-gray-200 dark:border-gray-800 lya:border-lya-border/30 flex flex-col lg:flex-row items-center justify-between gap-4 shrink-0">
+                <div className="text-center lg:text-left">
                   <p className="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-gray-500 lya:text-lya-text/50">
                     Total Efectivo Contado ({totals.totalPieces} piezas)
                   </p>
@@ -310,22 +442,48 @@ export const BlindCloseShiftModal = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center justify-center lg:justify-end gap-2.5 w-full lg:w-auto">
+                  {shift.canCancelClosing && (
+                    <button
+                      type="button"
+                      onClick={handleCancelShiftClose}
+                      disabled={isBusy}
+                      title="Cancela este corte y vuelve a recibir cobros en este mismo turno"
+                      className="px-4 py-3.5 rounded-2xl font-bold text-xs bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 text-red-600 dark:text-red-400 md:hover:bg-red-100 dark:md:hover:bg-red-900/40 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      {cancelling ? (
+                        <>
+                          <Loader2 size={15} className="animate-spin" />
+                          Cancelando...
+                        </>
+                      ) : (
+                        <>
+                          <Undo2 size={15} />
+                          Cancelar corte
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => !isBusy && onClose?.()}
+                    onClick={handlePauseAndClose}
                     disabled={isBusy}
-                    className="flex-1 sm:flex-none px-5 py-3.5 rounded-2xl font-bold text-sm bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 text-gray-600 dark:text-gray-300 lya:text-lya-text md:hover:bg-gray-100 dark:md:hover:bg-gray-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                    className="flex-1 sm:flex-none px-5 py-3.5 rounded-2xl font-bold text-sm bg-white dark:bg-gray-800 lya:bg-lya-surface border border-gray-200 dark:border-gray-700 lya:border-lya-border/40 text-gray-700 dark:text-gray-200 lya:text-lya-text md:hover:bg-gray-100 dark:md:hover:bg-gray-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    {cancelling ? (
+                    {savingDraft ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Liberando...
+                        Guardando...
                       </>
                     ) : (
-                      'Cancelar'
+                      <>
+                        <PauseCircle size={16} />
+                        Pausar y seguir después
+                      </>
                     )}
                   </button>
+
                   <motion.button
                     whileTap={!isBusy ? { scale: 0.97 } : {}}
                     type="button"
@@ -352,7 +510,7 @@ export const BlindCloseShiftModal = ({
         )}
       </AnimatePresence>
 
-      {/* Modal de confirmación definitiva a pantalla completa (sin doble borde) */}
+      {/* Modal de confirmación definitiva a pantalla completa */}
       <AnimatePresence>
         {isOpen && shift && showFinalConfirm && (
           <motion.div

@@ -60,11 +60,7 @@ export const getOperationKey = (tx) => {
   return `TX_${tx.id}`;
 };
 
-/**
- * Obtiene el turno vigente en el cajón físico (ya sea OPEN o en proceso de corte CLOSING).
- */
-export const getActiveShift = async ({
-  transaction = null,
+const buildShiftIncludes = ({
   includeOpener = false,
   includeClosingStarter = false,
 } = {}) => {
@@ -75,48 +71,88 @@ export const getActiveShift = async ({
   if (includeClosingStarter) {
     include.push({ model: User, as: 'closingStarter', attributes: ['id', 'fullName', 'username', 'role'] });
   }
+  return include.length > 0 ? include : undefined;
+};
 
+/**
+ * Obtiene el único turno OPEN habilitado para recibir cobros, abonos o reembolsos.
+ */
+export const getOpenShift = async ({
+  transaction = null,
+  includeOpener = false,
+  includeClosingStarter = false,
+} = {}) => {
   return CashShift.findOne({
-    where: { status: { [Op.in]: ['OPEN', 'CLOSING'] } },
-    include: include.length > 0 ? include : undefined,
+    where: { status: 'OPEN' },
+    include: buildShiftIncludes({ includeOpener, includeClosingStarter }),
     transaction,
   });
 };
 
 /**
- * Exige un turno en estado OPEN para poder registrar cobros, abonos o devoluciones.
- * - Si no existe ninguno -> 409 NO_OPEN_SHIFT (dispara Modal Rápido de Apertura).
- * - Si está en CLOSING -> 409 SHIFT_CLOSING_IN_PROGRESS (pausa cobros mientras cuentan billetes).
+ * Obtiene los turnos congelados en proceso de conteo ciego (CLOSING).
+ */
+export const getClosingShifts = async ({
+  transaction = null,
+  includeOpener = false,
+  includeClosingStarter = false,
+} = {}) => {
+  return CashShift.findAll({
+    where: { status: 'CLOSING' },
+    include: buildShiftIncludes({ includeOpener, includeClosingStarter }),
+    order: [
+      ['closingStartedAt', 'ASC'],
+      ['openedAt', 'ASC'],
+    ],
+    transaction,
+  });
+};
+
+/**
+ * Alias de compatibilidad: devuelve el turno operativo OPEN actual.
+ */
+export const getActiveShift = (options = {}) => getOpenShift(options);
+
+/**
+ * Exige un turno en estado OPEN para registrar cobros, abonos o devoluciones.
+ * Si no hay turno OPEN (aunque exista uno anterior en CLOSING), devuelve 409 NO_OPEN_SHIFT
+ * para que el frontend dispare el Modal Rápido de Apertura de relevo y reintente sin perder el cobro.
  */
 export const requireActiveShift = async ({ transaction = null } = {}) => {
-  const activeShift = await getActiveShift({
+  const openShift = await getOpenShift({
     transaction,
     includeOpener: true,
-    includeClosingStarter: true,
   });
 
-  if (!activeShift) {
-    const err = new Error('No hay un turno de caja abierto. Abre caja para registrar este cobro o devolución.');
+  if (openShift) {
+    return openShift;
+  }
+
+  const pendingClosing = await CashShift.findOne({
+    where: { status: 'CLOSING' },
+    include: buildShiftIncludes({ includeOpener: true, includeClosingStarter: true }),
+    order: [['closingStartedAt', 'DESC']],
+    transaction,
+  });
+
+  if (pendingClosing) {
+    const who =
+      pendingClosing.closingStarter?.fullName ||
+      pendingClosing.closingStarter?.username ||
+      pendingClosing.opener?.fullName ||
+      'el cajero anterior';
+    const err = new Error(
+      `El turno anterior (${pendingClosing.folio}) está en conteo por ${who} y ya quedó congelado. Abre tu nuevo turno con tu fondo inicial para registrar este cobro.`
+    );
     err.statusCode = 409;
     err.code = 'NO_OPEN_SHIFT';
     throw err;
   }
 
-  if (activeShift.status === 'CLOSING') {
-    const who =
-      activeShift.closingStarter?.fullName ||
-      activeShift.closingStarter?.username ||
-      activeShift.opener?.fullName ||
-      'el cajero';
-    const err = new Error(
-      `Caja en proceso de corte por ${who}. Espera un momento a que finalice el conteo para cobrar.`
-    );
-    err.statusCode = 409;
-    err.code = 'SHIFT_CLOSING_IN_PROGRESS';
-    throw err;
-  }
-
-  return activeShift;
+  const err = new Error('No hay un turno de caja abierto. Abre caja para registrar este cobro o devolución.');
+  err.statusCode = 409;
+  err.code = 'NO_OPEN_SHIFT';
+  throw err;
 };
 
 export const normalizeAndSumDenominations = (rawDenominations) => {

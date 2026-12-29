@@ -51,10 +51,10 @@ const emitCashUpdated = (action, payload = {}) => {
 };
 
 /**
- * Cancela transacciones de un pedido de Pastelería respetando la inmutabilidad de cortes cerrados:
+ * Cancela transacciones de un pedido de Pastelería respetando la inmutabilidad de cortes cerrados o en conteo (CLOSING):
  * - Si el abono pertenece al turno actual abierto (o histórico sin turno): se marca CANCELLED.
- * - Si el abono pertenece a un turno ya CERRADO: NO se toca el corte viejo; se exige turno abierto
- *   actual y se crea un reembolso (EXPENSE / REFUND) en el turno activo.
+ * - Si el abono pertenece a un turno ya CERRADO o EN CONTEO (CLOSING): NO se toca el corte congelado;
+ *   se exige turno abierto actual y se crea un reembolso (EXPENSE / REFUND) en el turno activo.
  */
 const handlePasteleriaCancellationTransactions = async (pedido, userId, t) => {
   const activeTxs = await Transaction.findAll({
@@ -65,11 +65,15 @@ const handlePasteleriaCancellationTransactions = async (pedido, userId, t) => {
 
   if (activeTxs.length === 0) return false;
 
-  const closedShiftTxs = activeTxs.filter((tx) => tx.shift && tx.shift.status === 'CLOSED');
-  const mutableTxs = activeTxs.filter((tx) => !tx.shift || tx.shift.status !== 'CLOSED');
+  const closedShiftTxs = activeTxs.filter(
+    (tx) => tx.shift && ['CLOSED', 'CLOSING'].includes(tx.shift.status)
+  );
+  const mutableTxs = activeTxs.filter(
+    (tx) => !tx.shift || !['CLOSED', 'CLOSING'].includes(tx.shift.status)
+  );
   const localNow = new Date();
 
-  // 1. Abonos de cortes cerrados -> reembolso neto por método en el turno activo actual
+  // 1. Abonos de cortes cerrados o en conteo (CLOSING) -> reembolso neto por método en el turno activo actual
   if (closedShiftTxs.length > 0) {
     const netByMethod = {};
     const closedFolios = new Set();
@@ -89,6 +93,8 @@ const handlePasteleriaCancellationTransactions = async (pedido, userId, t) => {
     if (refundableEntries.length > 0) {
       const activeShift = await requireActiveShift({ transaction: t });
       const folioRef = Array.from(closedFolios).join(', ');
+      const onlyClosing = closedShiftTxs.every((tx) => tx.shift?.status === 'CLOSING');
+      const shiftLabel = onlyClosing ? 'Corte en conteo' : 'Corte cerrado';
 
       for (const [method, refundAmt] of refundableEntries) {
         const folioDev = `DEV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
@@ -100,7 +106,7 @@ const handlePasteleriaCancellationTransactions = async (pedido, userId, t) => {
             expenseCategory: 'REFUND',
             paymentMethod: method,
             amount: Number(refundAmt.toFixed(2)),
-            description: `Reembolso por cancelación Pedido: ${pedido.cliente || 'Cliente'} ${pedido.id} [Corte cerrado: ${folioRef}]`,
+            description: `Reembolso por cancelación Pedido: ${pedido.cliente || 'Cliente'} ${pedido.id} [${shiftLabel}: ${folioRef}]`,
             referenceId: pedido.id,
             shiftId: activeShift.id,
             createdBy: userId,
@@ -934,7 +940,7 @@ export const updateEstado = async (req, res) => {
         transaction: t
       });
       const restorableIds = cancelledTxs
-        .filter((tx) => !tx.shift || tx.shift.status !== 'CLOSED')
+        .filter((tx) => !tx.shift || !['CLOSED', 'CLOSING'].includes(tx.shift.status))
         .map((tx) => tx.id);
 
       if (restorableIds.length > 0) {

@@ -7,6 +7,7 @@ import Table from '../pos/Table.model.js';
 import Product from '../menu/Product.model.js';
 import PasteleriaOrder from '../pasteleria/PasteleriaOrder.model.js';
 import User from '../users/User.model.js';
+import BusinessConfig from '../settings/BusinessConfig.model.js';
 import { getIO } from '../../config/socket.js';
 import { Op, fn, col, where } from 'sequelize';
 import CashShift from './CashShift.model.js';
@@ -29,6 +30,19 @@ const emitSocketSafe = (event, payload) => {
 
 export const getTransactions = async (req, res) => {
   try {
+    // 🔒 Blindaje en servidor: un Empleado solo puede consultar movimientos si el Admin lo habilitó
+    if (req.user?.role !== 'Administrador') {
+      const cfg = await BusinessConfig.findOne({
+        where: { key: 'cash_employee_view_enabled' },
+      });
+      if (cfg?.value !== 'true') {
+        return res.status(403).json({
+          code: 'CASH_MOVEMENTS_RESTRICTED',
+          message: 'La vista de movimientos de caja está restringida por política de Arqueo Ciego.',
+        });
+      }
+    }
+
     const { date, startDate, endDate, type, source, referenceId, shiftId } = req.query;
     let whereClause = {};
 
@@ -167,12 +181,12 @@ export const getTransactions = async (req, res) => {
 export const registerManualTransaction = async (req, res) => {
   try {
     const { amount, description, expenseCategory, expenseDate } = req.body;
-    
+
     if (!amount || amount <= 0) return res.status(400).json({ message: 'El monto debe ser mayor a 0' });
     if (!description) return res.status(400).json({ message: 'La descripción es obligatoria' });
 
-    const realExecutionDate = getLocalNow(); 
-    let accountingDate = new Date(); 
+    const realExecutionDate = getLocalNow();
+    let accountingDate = new Date();
     let isRetroactive = false;
 
     const localYear = realExecutionDate.getFullYear();
@@ -182,20 +196,20 @@ export const registerManualTransaction = async (req, res) => {
 
     if (expenseDate && expenseDate !== todayLocalStr) {
       isRetroactive = true;
-      accountingDate = new Date(`${expenseDate}T23:59:59.999-06:00`); 
+      accountingDate = new Date(`${expenseDate}T23:59:59.999-06:00`);
     }
 
-    const finalDescription = isRetroactive 
-      ? `[Registrado el: ${realExecutionDate.toLocaleString('es-MX')}] ${description}` 
+    const finalDescription = isRetroactive
+      ? `[Registrado el: ${realExecutionDate.toLocaleString('es-MX')}] ${description}`
       : description;
 
     const newTx = await Transaction.create({
-      folio: `EGR-${Date.now().toString().slice(-6)}`, 
+      folio: `EGR-${Date.now().toString().slice(-6)}`,
       type: 'EXPENSE',
-      source: 'MANUAL', 
+      source: 'MANUAL',
       expenseCategory: expenseCategory || 'OTHER',
       amount,
-      description: finalDescription, 
+      description: finalDescription,
       createdAt: accountingDate,
       createdBy: req.user.id
     });
@@ -243,7 +257,7 @@ export const cancelTransaction = async (req, res) => {
     if (tx.source === 'CAFETERIA') {
       const order = await Order.findByPk(tx.referenceId);
       if (order) {
-        order.status = 'OPEN'; 
+        order.status = 'OPEN';
         if (tx.description.includes('Pago cuenta')) {
           const cuentaName = tx.description.replace('Pago cuenta ', '').trim();
           order.paidAccounts = (order.paidAccounts || []).filter(c => c !== cuentaName);
@@ -265,7 +279,7 @@ export const cancelTransaction = async (req, res) => {
     tx.status = 'CANCELLED';
     tx.cancelledBy = req.user.id;
     tx.cancelledAt = new Date();
-    
+
     if (reason && reason.trim() !== '') {
       tx.description = `${tx.description} (Motivo Anulación: ${reason})`;
     }
@@ -367,11 +381,11 @@ export const getFinancialSummary = async (req, res) => {
       end = new Date(`${endDate}T23:59:59.999-06:00`);
     } else {
       const localNow = getLocalNow();
-      start = new Date(localNow.getFullYear(), localNow.getMonth(), 1); 
+      start = new Date(localNow.getFullYear(), localNow.getMonth(), 1);
       const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-01`;
       start = new Date(`${startStr}T00:00:00.000-06:00`);
 
-      const endOfM = new Date(localNow.getFullYear(), localNow.getMonth() + 1, 0); 
+      const endOfM = new Date(localNow.getFullYear(), localNow.getMonth() + 1, 0);
       const endStr = `${endOfM.getFullYear()}-${String(endOfM.getMonth() + 1).padStart(2, '0')}-${String(endOfM.getDate()).padStart(2, '0')}`;
       end = new Date(`${endStr}T23:59:59.999-06:00`);
     }
@@ -379,7 +393,7 @@ export const getFinancialSummary = async (req, res) => {
     const incomes = await Transaction.sum('amount', {
       where: { type: 'INCOME', status: 'ACTIVE', createdAt: { [Op.between]: [start, end] } }
     });
-    
+
     const refunds = await Transaction.sum('amount', {
       where: { type: 'EXPENSE', source: { [Op.ne]: 'MANUAL' }, status: 'ACTIVE', createdAt: { [Op.between]: [start, end] } }
     });
@@ -387,19 +401,19 @@ export const getFinancialSummary = async (req, res) => {
     const opex = await Transaction.sum('amount', {
       where: { type: 'EXPENSE', source: 'MANUAL', status: 'ACTIVE', createdAt: { [Op.between]: [start, end] } }
     });
-    
+
     const cogs = await InventoryTransaction.sum('totalCost', {
-      where: { 
-        type: { [Op.in]: ['CONSUMPTION', 'WASTE'] }, 
-        status: 'ACTIVE', 
-        createdAt: { [Op.between]: [start, end] } 
+      where: {
+        type: { [Op.in]: ['CONSUMPTION', 'WASTE'] },
+        status: 'ACTIVE',
+        createdAt: { [Op.between]: [start, end] }
       }
     });
 
     const totalIncome = parseFloat(incomes || 0) - parseFloat(refunds || 0);
     const totalOpex = parseFloat(opex || 0);
     const totalCogs = parseFloat(cogs || 0);
-    
+
     const grossProfit = totalIncome - totalCogs;
     const netProfit = grossProfit - totalOpex;
 

@@ -53,13 +53,15 @@ const findTargetIncomeTransactions = async (orderId, cuentaName = null, sourceTo
 };
 
 /**
- * Si la transacción original pertenece a un turno ya CERRADO, valida que haya turno abierto
- * ANTES de modificar ítems u órdenes.
+ * Si la transacción original pertenece a un turno ya CERRADO o EN CONTEO (CLOSING),
+ * valida que haya turno abierto ANTES de modificar ítems u órdenes.
  */
 const ensureOpenShiftIfClosedTx = async (orderId, cuentaName = null, sourceToMatch = null) => {
   const targetTxs = await findTargetIncomeTransactions(orderId, cuentaName, sourceToMatch);
-  const touchesClosedShift = targetTxs.some(tx => tx.shift && tx.shift.status === 'CLOSED');
-  if (touchesClosedShift) {
+  const touchesImmutableShift = targetTxs.some(
+    (tx) => tx.shift && ['CLOSED', 'CLOSING'].includes(tx.shift.status)
+  );
+  if (touchesImmutableShift) {
     return requireActiveShift();
   }
   return null;
@@ -85,9 +87,9 @@ const modificarTransaccionOriginal = async (
     let nuevoMonto = Number(tx.amount);
     let appliedAmount = 0;
 
-    // 🔥 BLINDAJE DE INMUTABILIDAD: Si el cobro pertenece a un corte CERRADO,
+    // 🔥 BLINDAJE DE INMUTABILIDAD: Si el cobro pertenece a un corte CERRADO o EN CONTEO (CLOSING),
     // no alteramos la transacción vieja; creamos un reembolso en el turno activo actual.
-    if (tx.shift && tx.shift.status === 'CLOSED') {
+    if (tx.shift && ['CLOSED', 'CLOSING'].includes(tx.shift.status)) {
       if (tipoOperacion === 'restar') {
         appliedAmount = Math.min(nuevoMonto, remainingMonto);
         if (appliedAmount <= 0) continue;
@@ -95,6 +97,7 @@ const modificarTransaccionOriginal = async (
 
         const shiftToUse = activeShiftForClosedRefund || await requireActiveShift();
         const folioDev = `DEV-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+        const shiftLabel = tx.shift.status === 'CLOSING' ? 'Corte en conteo' : 'Corte cerrado';
 
         await Transaction.create({
           folio: folioDev,
@@ -103,7 +106,7 @@ const modificarTransaccionOriginal = async (
           expenseCategory: 'REFUND',
           paymentMethod: tx.paymentMethod || 'CASH',
           amount: Number(appliedAmount.toFixed(2)),
-          description: `Devolución por cancelación (${detalle}) [Corte cerrado: ${tx.shift.folio}]`,
+          description: `Devolución por cancelación (${detalle}) [${shiftLabel}: ${tx.shift.folio}]`,
           referenceId: orderId,
           shiftId: shiftToUse.id,
           createdBy: userId,
@@ -184,7 +187,7 @@ export const cancelOrderItem = async (req, res) => {
     const wasPaid = order.status === 'PAID' || (order.paidAccounts && order.paidAccounts.includes(item.cuenta));
     const origen = getOrigenProducto(item.product?.departamento);
 
-    // Pre-validación de turno abierto ANTES de modificar la orden si el pago fue en un corte cerrado
+    // Pre-validación de turno abierto ANTES de modificar la orden si el pago fue en un corte cerrado o en conteo
     let activeShiftForClosedRefund = null;
     if (wasPaid && refundAmount > 0) {
       activeShiftForClosedRefund = await ensureOpenShiftIfClosedTx(order.id, item.cuenta, origen);
@@ -374,7 +377,7 @@ export const cancelOrder = async (req, res) => {
       }
     }
 
-    // Pre-validación de turno abierto si algún cobro pertenece a un corte cerrado
+    // Pre-validación de turno abierto si algún cobro pertenece a un corte cerrado o en conteo
     let activeShiftForClosedRefund = null;
     for (const [key, amount] of Object.entries(totalRefundByAccount)) {
       if (amount > 0) {

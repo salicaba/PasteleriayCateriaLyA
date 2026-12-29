@@ -11,6 +11,7 @@ import {
   getCurrentShift,
   openShift,
   startCloseShift,
+  saveDraftCount,
   cancelCloseShift,
   closeShift,
   printShiftTicket,
@@ -33,6 +34,7 @@ router.use(verifyToken);
 router.get('/shifts/current', getCurrentShift);
 router.post('/shifts/open', openShift);
 router.post('/shifts/:id/start-close', startCloseShift);
+router.patch('/shifts/:id/draft-count', saveDraftCount);
 router.post('/shifts/:id/cancel-close', cancelCloseShift);
 router.post('/shifts/:id/close', closeShift);
 router.post('/shifts/:id/print', printShiftTicket);

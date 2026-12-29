@@ -10,7 +10,8 @@ import PasteleriaOrder from '../pasteleria/PasteleriaOrder.model.js';
 import { getIO } from '../../config/socket.js';
 import {
   generateShiftFolio,
-  getActiveShift,
+  getOpenShift,
+  getClosingShifts,
   getOperationKey,
   normalizeAndSumDenominations,
   calculateShiftAudit,
@@ -56,16 +57,27 @@ const countUniqueShiftMovements = async (shiftId) => {
   return new Set(activeShiftTxs.map(getOperationKey)).size;
 };
 
-const formatOpenShiftForClient = (shift, currentUser, movementCount = 0) => {
+const formatShiftForClient = (
+  shift,
+  currentUser,
+  movementCount = 0,
+  { hasOpenShift = false } = {}
+) => {
   const isAdmin = currentUser?.role === 'Administrador';
   const isOwner = shift.openedBy === currentUser?.id;
   const isClosingStarter = shift.closingStartedBy === currentUser?.id;
+  const canManageClosing = isOwner || isClosingStarter || isAdmin;
+  const isClosing = shift.status === 'CLOSING';
+
+  const rawDenoms = Array.isArray(shift.denominations) ? shift.denominations : [];
+  const draftPieces = rawDenoms.reduce((sum, d) => sum + (Number(d?.count) || 0), 0);
+  const hasDraftCount = isClosing && (draftPieces > 0 || Boolean(shift.closingNotes));
 
   return {
     id: shift.id,
     folio: shift.folio,
     status: shift.status,
-    isClosing: shift.status === 'CLOSING',
+    isClosing,
     openedAt: shift.openedAt,
     openingAmount: Number(shift.openingAmount),
     openingNotes: shift.openingNotes,
@@ -76,30 +88,50 @@ const formatOpenShiftForClient = (shift, currentUser, movementCount = 0) => {
     closingStarter: shift.closingStarter || null,
     movementCount,
     canClose: isOwner || isAdmin,
-    canManageClosing: isOwner || isClosingStarter || isAdmin,
+    canManageClosing,
+    canCancelClosing: isClosing && canManageClosing && !hasOpenShift,
+    hasDraftCount,
+    draftPieces: isClosing && canManageClosing ? draftPieces : 0,
+    draftCountedAmount:
+      isClosing && canManageClosing && shift.countedAmount !== null && shift.countedAmount !== undefined
+        ? Number(shift.countedAmount)
+        : null,
+    draftDenominations: isClosing && canManageClosing ? shift.denominations || null : null,
+    draftClosingNotes: isClosing && canManageClosing ? shift.closingNotes || '' : '',
   };
 };
 
 /**
  * GET /api/cash/shifts/current
- * ARQUEO CIEGO: Si hay turno OPEN o CLOSING, JAMÁS devuelve efectivo esperado ni transferencias.
+ * ARQUEO CIEGO: Devuelve el turno OPEN actual (si existe) y los turnos en CLOSING congelados.
+ * JAMÁS devuelve efectivo esperado ni transferencias.
  */
 export const getCurrentShift = async (req, res) => {
   try {
-    const shift = await getActiveShift({
-      includeOpener: true,
-      includeClosingStarter: true,
-    });
+    const [openShift, closingShifts] = await Promise.all([
+      getOpenShift({ includeOpener: true, includeClosingStarter: true }),
+      getClosingShifts({ includeOpener: true, includeClosingStarter: true }),
+    ]);
 
-    if (!shift) {
-      return res.json({ hasOpenShift: false, shift: null });
-    }
+    const hasOpenShift = Boolean(openShift);
 
-    const movementCount = await countUniqueShiftMovements(shift.id);
+    const [openMovementCount, closingCounts] = await Promise.all([
+      openShift ? countUniqueShiftMovements(openShift.id) : Promise.resolve(0),
+      Promise.all(closingShifts.map((s) => countUniqueShiftMovements(s.id))),
+    ]);
+
+    const formattedOpen = openShift
+      ? formatShiftForClient(openShift, req.user, openMovementCount, { hasOpenShift })
+      : null;
+
+    const formattedClosing = closingShifts.map((s, idx) =>
+      formatShiftForClient(s, req.user, closingCounts[idx] || 0, { hasOpenShift })
+    );
 
     return res.json({
-      hasOpenShift: true,
-      shift: formatOpenShiftForClient(shift, req.user, movementCount),
+      hasOpenShift,
+      shift: formattedOpen,
+      closingShifts: formattedClosing,
     });
   } catch (error) {
     console.error('❌ ERROR EN getCurrentShift:', error);
@@ -109,6 +141,7 @@ export const getCurrentShift = async (req, res) => {
 
 /**
  * POST /api/cash/shifts/open
+ * Permite abrir un turno OPEN inmediatamente aunque haya turnos anteriores en CLOSING (relevo).
  */
 export const openShift = async (req, res) => {
   try {
@@ -119,31 +152,17 @@ export const openShift = async (req, res) => {
       return res.status(400).json({ message: 'El fondo inicial debe ser un número mayor o igual a $0.00.' });
     }
 
-    const existing = await getActiveShift({
+    const existingOpen = await getOpenShift({
       includeOpener: true,
       includeClosingStarter: true,
     });
 
-    if (existing) {
-      const movementCount = await countUniqueShiftMovements(existing.id);
-
-      if (existing.status === 'CLOSING') {
-        const who =
-          existing.closingStarter?.fullName ||
-          existing.closingStarter?.username ||
-          existing.opener?.fullName ||
-          'otro usuario';
-        return res.status(409).json({
-          code: 'SHIFT_CLOSING_IN_PROGRESS',
-          message: `El turno ${existing.folio} está en proceso de corte por ${who}. Espera a que finalice antes de abrir un turno nuevo.`,
-          shift: formatOpenShiftForClient(existing, req.user, movementCount),
-        });
-      }
-
+    if (existingOpen) {
+      const movementCount = await countUniqueShiftMovements(existingOpen.id);
       return res.status(409).json({
         code: 'SHIFT_ALREADY_OPEN',
-        message: `Ya existe un turno abierto (${existing.folio}) por ${existing.opener?.fullName || 'otro usuario'}.`,
-        shift: formatOpenShiftForClient(existing, req.user, movementCount),
+        message: `Ya existe un turno abierto (${existingOpen.folio}) por ${existingOpen.opener?.fullName || 'otro usuario'}.`,
+        shift: formatShiftForClient(existingOpen, req.user, movementCount, { hasOpenShift: true }),
       });
     }
 
@@ -181,22 +200,24 @@ export const openShift = async (req, res) => {
 
     return res.status(201).json({
       message: 'Turno abierto correctamente.',
-      shift: formatOpenShiftForClient(fullShift, req.user, 0),
+      shift: formatShiftForClient(fullShift, req.user, 0, { hasOpenShift: true }),
     });
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError' || error?.original?.code === '23505') {
-      const existing = await getActiveShift({
+      const existingOpen = await getOpenShift({
         includeOpener: true,
         includeClosingStarter: true,
       });
-      const movementCount = existing ? await countUniqueShiftMovements(existing.id) : 0;
-      const isClosing = existing?.status === 'CLOSING';
+      if (existingOpen) {
+        const movementCount = await countUniqueShiftMovements(existingOpen.id);
+        return res.status(409).json({
+          code: 'SHIFT_ALREADY_OPEN',
+          message: 'Otro dispositivo acaba de abrir un turno de caja.',
+          shift: formatShiftForClient(existingOpen, req.user, movementCount, { hasOpenShift: true }),
+        });
+      }
       return res.status(409).json({
-        code: isClosing ? 'SHIFT_CLOSING_IN_PROGRESS' : 'SHIFT_ALREADY_OPEN',
-        message: isClosing
-          ? 'Hay un turno en proceso de corte. Espera a que termine antes de abrir otro.'
-          : 'Otro dispositivo acaba de abrir un turno de caja.',
-        shift: existing ? formatOpenShiftForClient(existing, req.user, movementCount) : null,
+        message: 'Conflicto de índice único en CashShifts. Verifica que el índice solo aplique a status = OPEN.',
       });
     }
     console.error('❌ ERROR EN openShift:', error);
@@ -206,6 +227,7 @@ export const openShift = async (req, res) => {
 
 /**
  * POST /api/cash/shifts/:id/start-close
+ * Congela el turno en CLOSING. Desde este instante queda inmutable y otro cajero puede abrir relevo.
  */
 export const startCloseShift = async (req, res) => {
   try {
@@ -231,15 +253,17 @@ export const startCloseShift = async (req, res) => {
       }
 
       const isOwner = shift.openedBy === req.user.id;
+      const isClosingStarter = shift.closingStartedBy === req.user.id;
       const isAdmin = req.user.role === 'Administrador';
-      if (!isOwner && !isAdmin) {
-        const err = new Error('Solo quien abrió el turno o un Administrador pueden iniciar el corte.');
+
+      if (!isOwner && !isClosingStarter && !isAdmin) {
+        const err = new Error('Solo quien abrió el turno o un Administrador pueden gestionar el corte.');
         err.statusCode = 403;
         throw err;
       }
 
       if (shift.status === 'CLOSING') {
-        if (shift.closingStartedBy && shift.closingStartedBy !== req.user.id && !isAdmin) {
+        if (shift.closingStartedBy && shift.closingStartedBy !== req.user.id && !isOwner && !isAdmin) {
           const starter = await User.findByPk(shift.closingStartedBy, {
             attributes: ['fullName', 'username'],
             transaction: t,
@@ -265,12 +289,15 @@ export const startCloseShift = async (req, res) => {
       return shift;
     });
 
-    const fullShift = await CashShift.findByPk(updatedShift.id, {
-      include: [
-        { model: User, as: 'opener', attributes: ['id', 'fullName', 'username', 'role'] },
-        { model: User, as: 'closingStarter', attributes: ['id', 'fullName', 'username', 'role'] },
-      ],
-    });
+    const [fullShift, openShift] = await Promise.all([
+      CashShift.findByPk(updatedShift.id, {
+        include: [
+          { model: User, as: 'opener', attributes: ['id', 'fullName', 'username', 'role'] },
+          { model: User, as: 'closingStarter', attributes: ['id', 'fullName', 'username', 'role'] },
+        ],
+      }),
+      getOpenShift(),
+    ]);
     const movementCount = await countUniqueShiftMovements(fullShift.id);
 
     emitSocketSafe('cash:shift_closing', {
@@ -284,8 +311,10 @@ export const startCloseShift = async (req, res) => {
     emitSocketSafe('cash:updated', { action: 'shift_closing', shiftId: fullShift.id });
 
     return res.json({
-      message: 'Corte iniciado. Cobros pausados temporalmente mientras cuentas el efectivo.',
-      shift: formatOpenShiftForClient(fullShift, req.user, movementCount),
+      message: 'Turno congelado para conteo. Otro cajero ya puede abrir relevo si necesita cobrar.',
+      shift: formatShiftForClient(fullShift, req.user, movementCount, {
+        hasOpenShift: Boolean(openShift),
+      }),
     });
   } catch (error) {
     if (error.statusCode) {
@@ -300,7 +329,104 @@ export const startCloseShift = async (req, res) => {
 };
 
 /**
+ * PATCH /api/cash/shifts/:id/draft-count
+ * Guarda en BD el avance del conteo ciego sin cerrar el turno (permite pausar o cambiar de dispositivo).
+ */
+export const saveDraftCount = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { denominations, closingNotes } = req.body || {};
+
+    const { items: normalizedDenoms, countedAmount } =
+      normalizeAndSumDenominations(denominations);
+
+    const updatedShift = await sequelize.transaction(async (t) => {
+      const shift = await CashShift.findByPk(id, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+
+      if (!shift) {
+        const err = new Error('Turno de caja no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (shift.status === 'CLOSED') {
+        const err = new Error('Este turno ya fue cerrado definitivamente.');
+        err.statusCode = 409;
+        err.code = 'SHIFT_ALREADY_CLOSED';
+        throw err;
+      }
+
+      if (shift.status !== 'CLOSING') {
+        const err = new Error('El turno debe estar en proceso de corte para guardar borrador.');
+        err.statusCode = 409;
+        err.code = 'SHIFT_NOT_CLOSING';
+        throw err;
+      }
+
+      const isAllowed =
+        shift.openedBy === req.user.id ||
+        shift.closingStartedBy === req.user.id ||
+        req.user.role === 'Administrador';
+
+      if (!isAllowed) {
+        const err = new Error('No tienes permiso para guardar el conteo de este turno.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      await shift.update(
+        {
+          denominations: normalizedDenoms,
+          countedAmount,
+          closingNotes: closingNotes ? String(closingNotes).trim() : null,
+        },
+        { transaction: t }
+      );
+
+      return shift;
+    });
+
+    const [fullShift, openShift] = await Promise.all([
+      CashShift.findByPk(updatedShift.id, {
+        include: [
+          { model: User, as: 'opener', attributes: ['id', 'fullName', 'username', 'role'] },
+          { model: User, as: 'closingStarter', attributes: ['id', 'fullName', 'username', 'role'] },
+        ],
+      }),
+      getOpenShift(),
+    ]);
+    const movementCount = await countUniqueShiftMovements(fullShift.id);
+
+    emitSocketSafe('cash:shift_draft_saved', {
+      id: fullShift.id,
+      folio: fullShift.folio,
+      updatedBy: req.user.id,
+    });
+
+    return res.json({
+      message: 'Borrador de conteo guardado.',
+      shift: formatShiftForClient(fullShift, req.user, movementCount, {
+        hasOpenShift: Boolean(openShift),
+      }),
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        code: error.code || undefined,
+      });
+    }
+    console.error('❌ ERROR EN saveDraftCount:', error);
+    return res.status(500).json({ message: 'Error al guardar borrador del conteo', error: error.message });
+  }
+};
+
+/**
  * POST /api/cash/shifts/:id/cancel-close
+ * Regresa un turno de CLOSING a OPEN solo si todavía no se ha abierto un turno de relevo.
  */
 export const cancelCloseShift = async (req, res) => {
   try {
@@ -340,11 +466,32 @@ export const cancelCloseShift = async (req, res) => {
         return shift;
       }
 
+      // Candado: si ya hay un turno de relevo abierto, no se puede regresar este a OPEN
+      const otherOpen = await CashShift.findOne({
+        where: {
+          status: 'OPEN',
+          id: { [Op.ne]: shift.id },
+        },
+        transaction: t,
+      });
+
+      if (otherOpen) {
+        const err = new Error(
+          `No puedes cancelar este corte porque ya existe un turno de relevo abierto (${otherOpen.folio}). Finaliza el conteo para cerrarlo.`
+        );
+        err.statusCode = 409;
+        err.code = 'REPLACEMENT_SHIFT_ALREADY_OPEN';
+        throw err;
+      }
+
       await shift.update(
         {
           status: 'OPEN',
           closingStartedBy: null,
           closingStartedAt: null,
+          denominations: null,
+          countedAmount: null,
+          closingNotes: null,
         },
         { transaction: t }
       );
@@ -368,8 +515,8 @@ export const cancelCloseShift = async (req, res) => {
     emitSocketSafe('cash:updated', { action: 'shift_closing_cancelled', shiftId: fullShift.id });
 
     return res.json({
-      message: 'Proceso de corte cancelado. La caja vuelve a aceptar cobros.',
-      shift: formatOpenShiftForClient(fullShift, req.user, movementCount),
+      message: 'Proceso de corte cancelado. Este turno vuelve a aceptar cobros.',
+      shift: formatShiftForClient(fullShift, req.user, movementCount, { hasOpenShift: true }),
     });
   } catch (error) {
     if (error.statusCode) {
@@ -499,7 +646,6 @@ export const closeShift = async (req, res) => {
     });
     emitSocketSafe('cash:updated', { action: 'shift_closed', shiftId: fullClosedShift.id });
 
-    // Respaldo automático e inalterable por correo a los Administradores (en segundo plano)
     sendShiftClosedEmailToAdmins(shiftWithShare, publicShareUrl).catch((err) =>
       console.error('⚠️ Fallo al notificar corte por correo:', err.message)
     );
@@ -655,7 +801,6 @@ export const getShiftAuditDetail = async (req, res) => {
 
 /**
  * GET /api/cash/shifts/:id/share?sig=...
- * PÚBLICO CON FIRMA HMAC: Comprobante Digital Oficial del Corte (HTML + PDF 80mm).
  */
 export const shareShiftTicket = async (req, res) => {
   try {
@@ -809,7 +954,6 @@ export const printShiftTicket = async (req, res) => {
 
 /**
  * POST /api/cash/shifts/:id/email
- * Envía el reporte del corte por correo vía Brevo (a un correo específico o a Administradores).
  */
 export const emailShiftReport = async (req, res) => {
   try {

@@ -1,16 +1,18 @@
+//backend/src/server.js
 import 'dotenv/config'; // 🔥 ESTA ES LA LLAVE MÁGICA
 import http from 'http';
 import app from './app.js';
 import sequelize from './config/database.js';
-import { setupAssociations } from './config/associations.js'; 
-import { initSocket } from './config/socket.js'; 
+import { setupAssociations } from './config/associations.js';
+import { initSocket } from './config/socket.js';
 
 import Product from './modules/menu/Product.model.js';
-import GlobalOption from './modules/menu/GlobalOption.model.js'; 
+import GlobalOption from './modules/menu/GlobalOption.model.js';
 import './modules/settings/BusinessConfig.model.js';
-import './modules/users/User.model.js'; 
-import PasteleriaOrder from './modules/pasteleria/PasteleriaOrder.model.js'; 
+import './modules/users/User.model.js';
+import PasteleriaOrder from './modules/pasteleria/PasteleriaOrder.model.js';
 import Transaction from './modules/cash/Transaction.model.js';
+import CashShift from './modules/cash/CashShift.model.js';
 import OrderItem from './modules/pos/OrderItem.model.js';
 
 const PORT = process.env.PORT || 4000;
@@ -24,11 +26,11 @@ async function startServer() {
     // 1. Probar la conexión a Supabase
     await sequelize.authenticate();
     console.log('✅ Conexión a Supabase (PostgreSQL) establecida.');
-    
+
     // 2. Ejecutar las relaciones ANTES de sincronizar
-    setupAssociations(); 
+    setupAssociations();
     console.log('🔗 Asociaciones de Sequelize configuradas correctamente.');
-    
+
     // 🔥 FIX QUIRÚRGICO: Forzamos a PostgreSQL a quitar el candado NOT NULL
     try {
       await sequelize.query('ALTER TABLE promotions ALTER COLUMN "productId" DROP NOT NULL;');
@@ -54,7 +56,21 @@ async function startServer() {
     } catch (err) {
       console.warn('⚠️ Aviso al verificar índice de SKU:', err.message);
     }
-    
+
+    // 🔒 ÍNDICE ÚNICO PARCIAL PARA TURNO ABIERTO (solo 1 OPEN; permite múltiples CLOSING en conteo)
+    try {
+      const rawShiftTable = CashShift.getTableName();
+      const shiftTableName = typeof rawShiftTable === 'string' ? rawShiftTable : rawShiftTable.tableName;
+      await sequelize.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_shifts_single_open
+        ON "${shiftTableName}" ((1))
+        WHERE (status = 'OPEN'::"enum_CashShifts_status");
+      `);
+      console.log('🔐 Índice único de turno OPEN verificado correctamente.');
+    } catch (err) {
+      console.warn('⚠️ Aviso al verificar índice de CashShifts:', err.message);
+    }
+
     console.log('✅ Base de datos lista y actualizada en Supabase.');
 
     // 4. 🔥 AHORA SÍ: Abrimos las puertas para que el Frontend se conecte

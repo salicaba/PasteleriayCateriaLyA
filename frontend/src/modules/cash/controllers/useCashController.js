@@ -50,6 +50,10 @@ export const useCashController = (user, { enabled = true } = {}) => {
       hasLoadedOnceRef.current = true;
       toast.dismiss('fetch-cash-error');
     } catch (error) {
+      if (error.response?.status === 403) {
+        setTransactions([]);
+        return;
+      }
       if (!silent) {
         toast.error('Error al cargar los movimientos de caja', { id: 'fetch-cash-error' });
       }
@@ -64,7 +68,10 @@ export const useCashController = (user, { enabled = true } = {}) => {
   useEffect(() => {
     if (!enabled) {
       setTransactions([]);
+      setHistoricalQuery('');
+      setSearchingHistory(false);
       setLoading(false);
+      hasLoadedOnceRef.current = false;
       return;
     }
     fetchTransactions({
