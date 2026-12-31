@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  CheckCircle, ShoppingBag, Eye, ArrowLeft, Utensils, ChevronRight, 
+  CheckCircle, ShoppingBag, Eye, Utensils, ChevronRight, 
   ReceiptText, Check, PowerOff, Settings, Phone, Tag, Copy, Landmark, 
   MessageCircle, CheckCircle2, Loader2, ChevronDown, LogOut, Gift, BadgePercent, ArrowRightLeft 
 } from 'lucide-react';
@@ -354,18 +354,9 @@ export default function ClientOrderSuccess({
         className="h-full w-full flex-1 flex flex-col overflow-hidden bg-white dark:bg-gray-900 lya:bg-[#FAF6F0]"
       >
         <header className="px-6 pt-6 pb-4 shrink-0 bg-gray-50 dark:bg-gray-900 lya:bg-[#FAF6F0] border-b border-gray-200 dark:border-gray-800 lya:border-[#EADCC9] transition-colors z-30 flex items-center justify-between shadow-sm">
-          <div className="flex items-center gap-3">
-            <motion.button 
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setShowReadOnlyMenu(false)}
-              className="w-10 h-10 flex items-center justify-center rounded-full bg-white dark:bg-gray-800 lya:bg-[#F3EBE0] border border-gray-200 dark:border-gray-700 lya:border-[#EADCC9] shadow-sm text-gray-600 dark:text-gray-300 lya:text-[#7A6353] outline-none md:hover:bg-gray-100 dark:md:hover:bg-gray-700"
-            >
-              <ArrowLeft size={20} strokeWidth={2.5} />
-            </motion.button>
-            <div>
-              <h3 className="text-xl font-black text-gray-900 dark:text-white lya:text-[#3E2723] leading-tight">Menú de Consulta</h3>
-              <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 lya:text-[#7A6353] uppercase tracking-wider mt-0.5">Modo Solo Lectura</p>
-            </div>
+          <div className="text-left">
+            <h3 className="text-xl font-black text-gray-900 dark:text-white lya:text-[#3E2723] leading-tight">Menú de Consulta</h3>
+            <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 lya:text-[#7A6353] uppercase tracking-wider mt-0.5">Modo Solo Lectura</p>
           </div>
 
           <motion.button 
