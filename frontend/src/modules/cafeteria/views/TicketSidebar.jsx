@@ -164,7 +164,8 @@ export const TicketSidebar = ({
   });
 
   const visibleGroups = groupedCart.filter(g => {
-    if (cuentasOcultasEfectivas.includes(g.cuentaName)) return false;
+    const isCuentaPagada = cuentasPagadasReales.includes(g.cuentaName);
+    if (cuentasOcultasEfectivas.includes(g.cuentaName) && (isCuentaPagada || g.items.length === 0)) return false;
     if (g.items.length === 0 && g.cuentaName === 'General') {
       const otherGroupsWithItems = groupedCart.some(other => other.cuentaName !== 'General' && other.items.length > 0);
       if (otherGroupsWithItems) return false;
@@ -267,7 +268,7 @@ export const TicketSidebar = ({
         }
       }
 
-      setCuentasOcultas(updatedOcultas);
+      setCuentasOcultas(prev => prev.filter(c => !cuentasALiberar.includes(c)));
       setShowReleaseModal(false);
 
       if ((willEmptyTable || anyOrderClosed) && onCloseTable) {

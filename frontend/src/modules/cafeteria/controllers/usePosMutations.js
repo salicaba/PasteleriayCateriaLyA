@@ -834,24 +834,41 @@ export const usePosMutations = ({
 
   // 🔥 LIBERAR CUENTA / SIGUIENTE VENTA EN MOSTRADOR
   const releaseAccount = async (cuentaName) => {
-    if (lockRef.current) return { orderClosed: false, remainingCount: 0 };
+    if (lockRef.current) return { orderClosed: false, remainingCount: 0, releasedItemIds: [] };
     lockRef.current = true;
     setIsProcessing(true);
 
     const targetAcc = cuentaName || 'General';
+    const releasedItemIds = cart
+      .filter(item => (item.cuenta || 'General') === targetAcc && item.backendItemId)
+      .map(item => String(item.backendItemId));
 
     try {
       let orderClosed = false;
+      let serverOrderItems = null;
       if (activeOrderId) {
         const res = await client.put(`/pos/orders/${activeOrderId}/close-account`, { cuentaName: targetAcc });
         orderClosed = Boolean(res.data?.orderClosed);
+        if (Array.isArray(res.data?.orderItems)) {
+          serverOrderItems = res.data.orderItems;
+        }
       }
 
       const remainingCart = cart.filter(
         item => (item.cuenta || 'General') !== targetAcc && item.status !== 'CANCELLED' && !item.isVirtualDiscount
       );
 
-      setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetAcc));
+      if (serverOrderItems !== null && !orderClosed) {
+        const syncedSentItems = serverOrderItems.map(dbItem => mapDBItemToLocal(dbItem));
+        setCart(prev => {
+          const otherUnsent = prev.filter(
+            p => !p.enviadoCocina && !p.isVirtualDiscount && (p.cuenta || 'General') !== targetAcc
+          );
+          return [...syncedSentItems, ...otherUnsent];
+        });
+      } else {
+        setCart(prev => prev.filter(item => (item.cuenta || 'General') !== targetAcc));
+      }
 
       setPaidAccounts(prev => {
         const updatedPaid = prev.filter(acc => acc !== targetAcc);
@@ -879,7 +896,7 @@ export const usePosMutations = ({
         setPaidAccounts([]);
       }
 
-      return { orderClosed, remainingCount: remainingCart.length };
+      return { orderClosed, remainingCount: remainingCart.length, releasedItemIds };
     } catch (error) {
       throw error;
     } finally {

@@ -44,9 +44,11 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     checkAndExecuteMerge: cartLogic.checkAndExecuteMerge
   });
 
-  // 🔥 2. LUEGO declaramos el candado (Cooldown Lock)
+  // 🔥 2. LUEGO declaramos el candado (Cooldown Lock) y los rastreadores de IDs sincronizados/liberados
   const [isSyncLocked, setIsSyncLocked] = useState(false);
   const syncLockTimeout = useRef(null);
+  const knownDbItemIdsRef = useRef(new Set());
+  const releasedItemIdsRef = useRef(new Set());
 
   // 🔥 3. AHORA SÍ usamos el useEffect del candado
   useEffect(() => {
@@ -100,6 +102,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
   // 🔥 EFECTO 2: ORQUESTADOR PRINCIPAL (Fusión de BD + Borrador)
   useEffect(() => {
     if (!isOpen) {
+      knownDbItemIdsRef.current.clear();
+      releasedItemIdsRef.current.clear();
       setCart([]); 
       setActiveOrderId(null); 
       setOrderStatus('OPEN'); 
@@ -131,29 +135,27 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     if (isMesaActiva && (rawItems.length > 0 || recoveredDraft.length > 0 || mesaOrderId)) {
       setActiveOrderId(mesaOrderId || activeOrderId);
       setOrderStatus(mesaActual?.status || mesaActual?.orderStatus || orderStatus || 'OPEN');
-      
-      let loadedPaidAccounts = [];
-      try { loadedPaidAccounts = JSON.parse(paidAccountsString); } catch(e) {}
-
-      if (mesaOrderId) {
-        const storedPhones = localStorage.getItem(`lya_phones_${mesaOrderId}`);
-        if (storedPhones) try { setCuentasTelefonos(JSON.parse(storedPhones)); } catch(e) {}
-
-        const storedPaid = localStorage.getItem(`lya_paid_${mesaOrderId}`);
-        if (storedPaid) {
-          try {
-            const parsedPaid = JSON.parse(storedPaid);
-            loadedPaidAccounts = Array.from(new Set([...loadedPaidAccounts, ...parsedPaid]));
-          } catch(e) {}
-        }
-      }
-      
-      setPaidAccounts(loadedPaidAccounts);
 
       let dbItems = [];
       try { dbItems = JSON.parse(dbItemsString); } catch(e) {}
 
-      const loadedCart = dbItems.map(item => {
+      // Limpiamos de releasedItemIdsRef los IDs que el servidor ya confirmó que dejó de enviar
+      const rawDbIds = new Set(dbItems.map(i => String(i.id)));
+      releasedItemIdsRef.current.forEach(relId => {
+        if (!rawDbIds.has(relId)) {
+          releasedItemIdsRef.current.delete(relId);
+        }
+      });
+
+      // Ignoramos ítems recién liberados si mesaActual todavía trae una respuesta rezagada
+      const filteredDbItems = dbItems.filter(item => !releasedItemIdsRef.current.has(String(item.id)));
+
+      // Registramos todos los backendItemId que ya vimos venir desde BD
+      filteredDbItems.forEach(item => {
+        if (item.id) knownDbItemIdsRef.current.add(String(item.id));
+      });
+
+      const loadedCart = filteredDbItems.map(item => {
         let parsedPreps = [];
         if (item.notes) {
           try { parsedPreps = JSON.parse(item.notes); } 
@@ -163,7 +165,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
 
         const savedTicketDiscount = parsedPreps.find(n => n && n._isTicketDiscountMeta) || null;
 
-        parsedPreps = parsedPreps.filter(n => n && !n._isPromoMeta && !n._isTicketDiscountMeta && !n._isReleased);
+        parsedPreps = parsedPreps.filter(n => n && !n._isPromoMeta && !n._isTicketDiscountMeta && !n._isReleased && !n._isPaid);
 
         const prevLocal = cartLogic.cart.find(p => String(p.backendItemId) === String(item.id));
         const safeStatus = (prevLocal && prevLocal.status === 'CANCELLED') ? 'CANCELLED' : (item.status || 'ACTIVE');
@@ -192,17 +194,52 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
         };
       });
 
+      // Cuentas realmente presentes tras la sincronización (BD filtrada + recién enviados aún no vistos en BD)
+      const visibleAccountsInLoaded = new Set(
+        loadedCart.filter(i => i.status !== 'CANCELLED').map(i => i.cuenta || 'General')
+      );
+      cartLogic.cart.forEach(p => {
+        if (!p.enviadoCocina || p.isVirtualDiscount || p.status === 'CANCELLED') return;
+        const idStr = p.backendItemId ? String(p.backendItemId) : null;
+        if (idStr && (releasedItemIdsRef.current.has(idStr) || knownDbItemIdsRef.current.has(idStr))) return;
+        visibleAccountsInLoaded.add(p.cuenta || 'General');
+      });
+
+      let loadedPaidAccounts = [];
+      try { loadedPaidAccounts = JSON.parse(paidAccountsString); } catch(e) {}
+
+      if (mesaOrderId) {
+        const storedPhones = localStorage.getItem(`lya_phones_${mesaOrderId}`);
+        if (storedPhones) try { setCuentasTelefonos(JSON.parse(storedPhones)); } catch(e) {}
+
+        const storedPaid = localStorage.getItem(`lya_paid_${mesaOrderId}`);
+        if (storedPaid) {
+          try {
+            const parsedPaid = JSON.parse(storedPaid);
+            loadedPaidAccounts = Array.from(new Set([...loadedPaidAccounts, ...parsedPaid]));
+          } catch(e) {}
+        }
+      }
+
+      // Solo conservamos como pagadas las cuentas que siguen visibles en la mesa
+      loadedPaidAccounts = loadedPaidAccounts.filter(acc => visibleAccountsInLoaded.has(acc));
+      setPaidAccounts(loadedPaidAccounts);
+
       setCart(prev => {
         const localItems = prev.filter(p => !p.enviadoCocina && !p.isVirtualDiscount && p.status !== 'CANCELLED');
         const activeLocals = localItems.length > 0 ? localItems : recoveredDraft;
 
         const sentButNotLoaded = prev.filter(p => {
-          // 🔥 FIX: Jamás revivir productos ya marcados como CANCELLED
+          // 🔥 FIX: Jamás revivir productos cancelados ni recién liberados
           if (!p.enviadoCocina || p.isVirtualDiscount || p.status === 'CANCELLED') return false;
           
           if (p.backendItemId && p.backendItemId !== 'undefined' && p.backendItemId !== 'null') {
-            const exactMatch = loadedCart.some(loaded => String(loaded.backendItemId) === String(p.backendItemId));
-            if (exactMatch) return false; 
+            const idStr = String(p.backendItemId);
+            if (releasedItemIdsRef.current.has(idStr)) return false;
+            const exactMatch = loadedCart.some(loaded => String(loaded.backendItemId) === idStr);
+            if (exactMatch) return false;
+            // Si este ID ya había venido antes desde la BD y ya no viene, fue liberado/cancelado/fusionado: NO revivir
+            if (knownDbItemIdsRef.current.has(idStr)) return false;
             return true; 
           }
           
@@ -236,6 +273,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       });
       
     } else {
+      knownDbItemIdsRef.current.clear();
+      releasedItemIdsRef.current.clear();
       setActiveOrderId(null);
       setOrderStatus('OPEN');
       setPaidAccounts([]);
@@ -268,6 +307,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       localStorage.removeItem(`lya_phones_${activeOrderId}`);
     }
     
+    knownDbItemIdsRef.current.clear();
+    releasedItemIdsRef.current.clear();
     setCart([]);
     setNombresCuentas(['General']);
     setCuentaActiva('General');
@@ -340,6 +381,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
         localStorage.removeItem(`lya_paid_${activeOrderId}`);
         localStorage.removeItem(`lya_phones_${activeOrderId}`);
       }
+      knownDbItemIdsRef.current.clear();
+      releasedItemIdsRef.current.clear();
       setActiveOrderId(null);
       setOrderStatus('OPEN');
       setPaidAccounts([]);
@@ -373,6 +416,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
             localStorage.removeItem(`lya_paid_${activeOrderId}`);
             localStorage.removeItem(`lya_phones_${activeOrderId}`);
           }
+          knownDbItemIdsRef.current.clear();
+          releasedItemIdsRef.current.clear();
           setActiveOrderId(null);
           setOrderStatus('OPEN');
           setPaidAccounts([]);
@@ -390,6 +435,56 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     setCuentaActiva(targetCuenta);
   };
 
+  const wrappedReleaseAccount = async (cuentaName) => {
+    const targetAcc = cuentaName || 'General';
+    const result = await mutations.releaseAccount(targetAcc);
+
+    if (Array.isArray(result?.releasedItemIds)) {
+      result.releasedItemIds.forEach(id => releasedItemIdsRef.current.add(String(id)));
+    }
+
+    if (result?.orderClosed) {
+      knownDbItemIdsRef.current.clear();
+      releasedItemIdsRef.current.clear();
+      return result;
+    }
+
+    const remainingActiveAccounts = Array.from(new Set(
+      cartLogic.cart
+        .filter(item => (item.cuenta || 'General') !== targetAcc && item.status !== 'CANCELLED' && !item.isVirtualDiscount)
+        .map(item => item.cuenta || 'General')
+    ));
+
+    if (removeCuenta) {
+      removeCuenta(targetAcc, remainingActiveAccounts);
+    }
+
+    // Si liberamos 'General' y era la cuenta seleccionada, movemos el foco a otra cuenta abierta
+    if (targetAcc === 'General' && accounts.cuentaActiva === 'General' && remainingActiveAccounts.length > 0) {
+      const nextOpen = remainingActiveAccounts.find(acc => !accounts.cuentasPagadasReales.includes(acc)) || remainingActiveAccounts[0];
+      setCuentaActiva(nextOpen);
+    }
+
+    if (activeOrderId) {
+      try {
+        const storedPhones = localStorage.getItem(`lya_phones_${activeOrderId}`);
+        if (storedPhones) {
+          const parsedPhones = JSON.parse(storedPhones);
+          if (parsedPhones[targetAcc]) {
+            delete parsedPhones[targetAcc];
+            if (Object.keys(parsedPhones).length > 0) {
+              localStorage.setItem(`lya_phones_${activeOrderId}`, JSON.stringify(parsedPhones));
+            } else {
+              localStorage.removeItem(`lya_phones_${activeOrderId}`);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    return result;
+  };
+
   // 🔥 LÓGICA REFORZADA PARA "SIGUIENTE VENTA" / CIERRE DE MOSTRADOR
   const wrappedHandleCloseTable = async (onComplete, options = {}) => {
     const opts = (typeof onComplete === 'object' && onComplete !== null) ? onComplete : options;
@@ -403,6 +498,8 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
       localStorage.removeItem(`lya_phones_${activeOrderId}`);
     }
     await mutations.handleCloseTable(cb, opts);
+    knownDbItemIdsRef.current.clear();
+    releasedItemIdsRef.current.clear();
     setCart([]);
     setActiveOrderId(null);
     setOrderStatus('OPEN');
@@ -479,7 +576,7 @@ export const usePosController = (mesaInicial, isOpen, todasLasMesas = [], showTo
     cancelItem: wrappedCancelItem, 
     cancelFullOrder: wrappedCancelFullOrder, 
     cancelAccountItems: wrappedCancelAccountItems, 
-    releaseAccount: mutations.releaseAccount,
+    releaseAccount: wrappedReleaseAccount,
     
     notification, 
     triggerNotification: showToast || triggerNotification 

@@ -335,9 +335,21 @@ export const closeAccount = async (req, res) => {
       return res.status(400).json({ message: "Se requiere el nombre de la cuenta" });
     }
 
-    const items = await OrderItem.findAll({ where: { orderId, cuenta: cuentaName, status: 'ACTIVE' } });
+    const targetAccountName = cuentaName || 'General';
+    const targetBase = cleanAccountBase(targetAccountName);
 
-    for (const item of items) {
+    const allActiveItems = await OrderItem.findAll({
+      where: { orderId, status: 'ACTIVE' },
+      include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }]
+    });
+
+    const itemsToRelease = allActiveItems.filter(i => {
+      const itemAcc = i.cuenta || 'General';
+      return itemAcc === targetAccountName || cleanAccountBase(itemAcc) === targetBase;
+    });
+
+    const releasedIds = new Set();
+    for (const item of itemsToRelease) {
       let notes = [];
       try { notes = JSON.parse(item.notes || '[]'); } catch (e) {}
       if (!Array.isArray(notes)) notes = [notes];
@@ -346,26 +358,32 @@ export const closeAccount = async (req, res) => {
         notes.push({ _isReleased: true });
         await item.update({ notes: JSON.stringify(notes) });
       }
+      releasedIds.add(String(item.id));
     }
 
-    const allActiveItems = await OrderItem.findAll({
-      where: { orderId, status: 'ACTIVE' },
-      include: [{ model: Product, as: 'product', attributes: ['name', 'basePrice', 'imageUrl', 'requiereCocina'] }]
-    });
-
     const remainingVisible = allActiveItems
+      .filter(item => !releasedIds.has(String(item.id)))
       .map(extractPromoMeta)
       .filter(item => !item._isReleased);
 
     let orderClosed = false;
-    if (remainingVisible.length === 0) {
-      orderClosed = true;
-      const order = await Order.findByPk(orderId);
-      if (order && order.status !== 'CLOSED') {
-        await order.update({ status: 'CLOSED' });
-        if (order.tableId) {
-          await Table.update({ status: 'active' }, { where: { id: order.tableId } });
-        }
+    const order = await Order.findByPk(orderId);
+    if (order) {
+      const currentPaid = Array.isArray(order.paidAccounts) ? order.paidAccounts : [];
+      const cleanedPaid = currentPaid.filter(
+        acc => acc !== targetAccountName && cleanAccountBase(acc) !== targetBase
+      );
+
+      const updateData = { paidAccounts: cleanedPaid };
+      if (remainingVisible.length === 0 && order.status !== 'CLOSED') {
+        orderClosed = true;
+        updateData.status = 'CLOSED';
+      }
+
+      await order.update(updateData);
+
+      if (orderClosed && order.tableId) {
+        await Table.update({ status: 'active' }, { where: { id: order.tableId } });
       }
     }
 
